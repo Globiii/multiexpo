@@ -1,5 +1,9 @@
 # MultiExpo changelog
 
+## 0.6.4 – settings as a full screen
+- User: in the Fn settings the button legends overlap. The panel was drawn over live view, its legend on top of the
+  shooting screen's legend and info line. Now the settings cover the whole screen, with the legend in its own band.
+
 ## 0.6.3 – soft Lighten and Darken
 - User, on the chooser's examples: Lighten and Darken look rough, a hard "dome" in the sky. Where both shots are
   about as bright, the whole-pixel choice flipped between them along a hard edge.

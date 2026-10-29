@@ -6,7 +6,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 
 /**
- * The Fn panel over live view: one line per setting, the chosen line highlighted, its value between arrows.
+ * The Fn settings, a screen of its own: one line per setting, the chosen line highlighted, its value between arrows.
  * Up/down choose the line, left/right change the value, Fn (or centre) closes (MainActivity handles the keys).
  */
 public class SettingsView extends FilmView {
@@ -40,28 +40,30 @@ public class SettingsView extends FilmView {
 
     @Override
     protected void drawFilm(Canvas c) {
-        int w = vw;
-        float left = 60, right = w - 60, top = 70;
-        float lineH = 54, bottom = top + 44 + labels.length * lineH + 30;
-        c.drawRect(left, top, right, bottom, scrim);
-        c.drawText("SETTINGS", left + 20, top + 30, title);
+        // a screen of its own (0.6.3: over live view its legend ran into the shooting screen's legend and info line)
+        int w = vw, h = vh;
+        c.drawColor(Theme.BLACK);
+        c.drawRect(0, 0, w, 54, scrim);
+        c.drawText("SETTINGS", 24, 34, title);
+        float left = 24, right = w - 24, lineH = 64, top = 74;
         for (int i = 0; i < labels.length; i++) {
-            float y = top + 44 + i * lineH;
+            float y = top + i * lineH;
             if (i == selected) {
-                r.set(left + 10, y, right - 10, y + lineH - 6);
+                r.set(left, y, right, y + lineH - 8);
                 c.drawRect(r, box);
             }
-            c.drawText(labels[i], left + 24, y + 30, label);
+            c.drawText(labels[i], left + 16, y + 30, label);
             String v = values[i];
-            float vx = right - 40 - value.measureText(v);
+            float vx = right - 34 - value.measureText(v);
             c.drawText(v, vx, y + 30, value);
             if (i == selected) {
                 arrow(c, vx - 16, y + 24, -1);
-                arrow(c, right - 26, y + 24, +1);
-                c.drawText(hints[i], left + 24, y + 46, hint);
+                arrow(c, right - 20, y + 24, +1);
+                c.drawText(hints[i], left + 16, y + 49, hint);
             }
         }
-        Theme.legendAtBottom(c, 30, w - 30, vh - 60, "UD|Choose", "LR|Change", "Fn|Close");
+        c.drawRect(0, h - Theme.LEGEND_LINE - 12, w, h, scrim);
+        Theme.legendAtBottom(c, 16, w - 16, h - 8, "UD|Choose", "LR|Change", "Fn|Close", "MENU|Back");
     }
 
     /** A small filled triangle pointing left (dir -1) or right (+1), drawn: no font glyphs needed. */
