@@ -1,5 +1,15 @@
 # MultiExpo changelog
 
+## 0.7.0 – automatic exposure in Film
+- Fn: "Film layers" 2 / 3 / 4 / Off (default 2; the user shoots 2-4 layers, mostly 2). With Film chosen, the camera's
+  exposure compensation is the user's own value minus log2(layers) (-1, -1.7, -2 EV), for every Film layer including
+  the first, so the layers add up to one normal exposure. Other modes: the user's own value.
+- Through CameraController.applyLook: the user's value is on disk before the first change and restored in release()
+  (every pause) and, after a crash, at the next open. In M with a fixed ISO the camera ignores compensation: the info
+  line then says "-1 EV by hand" instead of "auto".
+- Not tried on the camera yet: whether exposure-compensation (verified via EXIF in AnalogSim) changes the metered
+  exposure in A/S/P on the a6500 while the app holds the camera.
+
 ## 0.6.5 – saves only while the app is in front; viewer and preview fixes
 - 0.6.x camera test: keep-awake works (saves MEX00012-15 finished with the camera left alone: 5 layers 264 s, 2 layers
   131-138 s; auto power-off given back after). The viewer is fast with previews (~0.3 s).

@@ -153,9 +153,17 @@ public final class Blend {
     }
 
     /**
-     * The Film exposure hint for the next layer (PLAN.md: about -1 stop for 2 layers, -2 for 4, the film shooters'
-     * rule): each of n equal layers gets 1/n of the light, -log2(n) stops, here in 1/3 stops as the camera shows them.
-     * @param layersBefore layers already in the stack; "" when the next is the first
+     * Exposure compensation for each Film layer of a stack planned with n layers, in 1/3 EV (the camera's step):
+     * -log2(n) stops, so n equal layers add up to one normal exposure: -3 for 2, -5 for 3, -6 for 4; 0 for n < 2.
+     */
+    public static int filmThirds(int n) {
+        return n < 2 ? 0 : -(int) Math.round(3 * Math.log(n) / Math.log(2));
+    }
+
+    /**
+     * The Film exposure for each of layersBefore + 1 layers as text (PLAN.md: about -1 stop for 2 layers, -2 for 4, the
+     * film shooters' rule): each of n equal layers gets 1/n of the light, -log2(n) stops, in 1/3 stops as the camera
+     * shows them. @param layersBefore one less than the planned layers; "" for one layer
      */
     public static String filmHint(int layersBefore) {
         int n = layersBefore + 1;

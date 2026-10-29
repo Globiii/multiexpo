@@ -54,12 +54,17 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final String PREF_BLEND_MODE = "blendMode";
     private static final String PREF_PER_LAYER = "perLayer";
     private static final String PREF_HELP = "buttonHelp";
-    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Button help", "Saved stacks" };
+    private static final String PREF_FILM_LAYERS = "filmLayers";
+    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Film layers", "Button help",
+            "Saved stacks" };
     private static final String[] SETTING_HINTS = { "The stack so far over live view (up/down: opacity)",
             "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
+            "Film darkens each layer for this many layers (M with fixed ISO: by hand)",
             "What each button does, above the info line",
             "View the stacks saved on the card (left/right or centre: open)" };
-    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_HELP = 2, ROW_SAVED = 3;
+    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_HELP = 3, ROW_SAVED = 4;
+    /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
+    private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
     /** The shooting screen's button legend (Theme.legend: "LR" and "UD" draw arrows). */
     private static final String[] SHOOTING_KEYS = { "LR|Blend mode", "UD|Ghost", "OK|Finish", "TRASH|Undo",
             "Fn|Settings", "MENU|Exit" };
@@ -101,6 +106,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** The finish screen asks before Discard. */
     private boolean confirmDiscard;
     private boolean helpOn;
+    /** Planned layers for Film's automatic exposure (2..4), 0 for off. */
+    private int filmLayers;
     private java.util.List<File> viewerFiles;
     private int viewerIndex, viewerLoad;
     private android.os.HandlerThread viewerThread;
@@ -168,6 +175,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (stack.jobCount() == 0)
             Stacker.cleanUp(stack, new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK"));
         helpOn = ghostPrefs.getBoolean(PREF_HELP, true);
+        filmLayers = ghostPrefs.getInt(PREF_FILM_LAYERS, 2);
         stacker = new Stacker(stack, this);
         perLayer = ghostPrefs.getBoolean(PREF_PER_LAYER, false);
         stacker.setPerLayer(perLayer);  // also starts both threads on the loaded stack
@@ -237,6 +245,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             camera.open(surface.getHolder());
             camera.lockIso(0);  // changes nothing; restores an ISO a crashed run may have left changed
             camera.applyLook(null, false);
+            applyFilmExposure();
         } catch (Throwable t) {
             Logger.e("camera did not open", t);
             showMessage("Camera did not open: " + t);
@@ -393,6 +402,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void renderSettings() {
         settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off", perLayer ? "Per layer" : "At save",
+                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")",
                 helpOn ? "On" : "Off", "Open" }, SETTING_HINTS, settingsRow);
     }
 
@@ -415,6 +425,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                     ghostPrefs.edit().putBoolean(PREF_PER_LAYER, perLayer).commit();
                     Logger.i("full-res: " + (perLayer ? "per layer" : "at save"));
                     stacker.setPerLayer(perLayer);
+                } else if (settingsRow == ROW_FILM) {
+                    int i = 0;
+                    while (i < FILM_LAYERS.length && FILM_LAYERS[i] != filmLayers)
+                        i++;
+                    int n = FILM_LAYERS.length;
+                    filmLayers = FILM_LAYERS[(i + (scanCode == ScalarInput.ISV_KEY_RIGHT ? 1 : n - 1)) % n];
+                    ghostPrefs.edit().putInt(PREF_FILM_LAYERS, filmLayers).commit();
+                    Logger.i("film layers " + (filmLayers == 0 ? "off" : String.valueOf(filmLayers)));
+                    applyFilmExposure();
                 } else if (settingsRow == ROW_HELP) {
                     helpOn = !helpOn;
                     ghostPrefs.edit().putBoolean(PREF_HELP, helpOn).commit();
@@ -448,6 +467,21 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         blendMode = (blendMode + dir + n) % n;
         ghostPrefs.edit().putInt(PREF_BLEND_MODE, blendMode).commit();
         Logger.i("blend mode " + Blend.NAMES[blendMode]);
+        applyFilmExposure();
+        updateInfo();
+    }
+
+    /**
+     * Film's automatic exposure: with Film chosen and "Film layers" on, the camera's exposure compensation is the
+     * user's own minus log2(planned layers), so the layers add up to one normal exposure; otherwise the user's own
+     * value. Restored when the app pauses (CameraController.release) like every setting the app changes.
+     */
+    private void applyFilmExposure() {
+        if (camera == null)
+            return;
+        int thirds = blendMode == Blend.FILM ? Blend.filmThirds(filmLayers) : 0;
+        int now = camera.setExposureOffset(thirds);
+        Logger.i("film exposure: offset " + thirds + "/3 EV, compensation now " + now + "/3 EV");
         updateInfo();
     }
 
@@ -940,8 +974,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (perLayer && stack != null && stack.pending() > 0)
             s.append(" (" + stack.pending() + " to blend)");
         s.append("  ·  ").append(Blend.NAMES[blendMode]);
-        if (blendMode == Blend.FILM && layers > 0)
-            s.append(" ").append(Blend.filmHint(layers));
+        if (blendMode == Blend.FILM && filmLayers > 0)
+            s.append(" ").append(Blend.filmHint(filmLayers - 1))
+                    .append(camera != null && camera.manualExposure() ? " by hand" : " auto");
         s.append("  ·  ghost ").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
         return s.toString();
     }

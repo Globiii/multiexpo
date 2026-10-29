@@ -292,6 +292,58 @@ public class CameraController implements SurfaceHolder.Callback {
         return note;
     }
 
+    /**
+     * Film auto exposure: the camera's exposure compensation set to the user's own value plus thirds (1/3 EV steps,
+     * negative = darker), within the camera's range; 0 puts the user's own value back. Through applyLook, so the
+     * user's value is on disk before any change and restored when the app pauses or, after a crash, at the next open.
+     * @return the compensation now set, in thirds
+     */
+    public int setExposureOffset(int thirds) {
+        if (camera == null)
+            return 0;
+        if (thirds == 0) {
+            restoreLook();
+            return ownExposureCompensation();
+        }
+        try {
+            Camera.Parameters p = camera.getParameters();
+            int target = Math.max(p.getMinExposureCompensation(),
+                    Math.min(p.getMaxExposureCompensation(), ownExposureCompensation() + thirds));
+            Logger.d("exposure compensation step " + p.getExposureCompensationStep() + ", range "
+                    + p.getMinExposureCompensation() + ".." + p.getMaxExposureCompensation());
+            java.util.HashMap<String, String> set = new java.util.HashMap<String, String>();
+            set.put("exposure-compensation", String.valueOf(target));
+            applyLook(set, false);
+            return target;
+        } catch (Throwable t) {
+            Logger.e("exposure offset " + thirds + " failed", t);
+            return 0;
+        }
+    }
+
+    /** The user's own exposure compensation: the one saved before the app changed it, else the camera's now. */
+    private int ownExposureCompensation() {
+        String saved = prefs.getString(PREF_RESTORE_LOOK, null);
+        if (saved != null)
+            for (String line : saved.split("\n"))
+                if (line.startsWith("exposure-compensation="))
+                    try {
+                        return Integer.parseInt(line.substring(line.indexOf('=') + 1).trim());
+                    } catch (NumberFormatException e) {
+                        break;
+                    }
+        try {
+            return camera.getParameters().getExposureCompensation();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** M with a fixed ISO: the camera ignores exposure compensation, the user sets the exposure by hand. */
+    public boolean manualExposure() {
+        return "manual-exposure".equals(sceneMode) && isoSetting != 0;
+    }
+
     /** Puts back the values saved by applyLook, if any. */
     private void restoreLook() {
         if (camera == null || !prefs.contains(PREF_RESTORE_LOOK))

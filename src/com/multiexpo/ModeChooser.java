@@ -22,7 +22,7 @@ public class ModeChooser extends FrameLayout {
     private static final String[][] TEXT = {
             { "Adds the light of every layer; bright parts roll off softly",
               "like negative film. Looks like a double exposure on film.",
-              "Most stacks. Expose each layer darker: -1 EV for 2 layers." },
+              "Most stacks. Each layer is darkened for you (Fn: Film layers)." },
             { "Each layer gets an equal share of the light, so the",
               "brightness stays the same however many layers you add.",
               "Ghostly movement, many layers in the same light." },

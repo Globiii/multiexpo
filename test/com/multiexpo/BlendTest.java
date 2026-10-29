@@ -124,6 +124,9 @@ public class BlendTest {
         check(Blend.filmHint(3).equals("-2 EV"), "4 layers: " + Blend.filmHint(3));
         check(Blend.filmHint(7).equals("-3 EV"), "8 layers: " + Blend.filmHint(7));
 
+        check(Blend.filmThirds(2) == -3 && Blend.filmThirds(3) == -5 && Blend.filmThirds(4) == -6
+                && Blend.filmThirds(1) == 0, "film thirds for 2/3/4 planned layers");
+
         // toArgb
         int[] argb = new int[1];
         Blend.toArgb(new char[] { (char) Blend.ONE, 0, (char) lin[128] }, 1, Blend.output(false), argb);
