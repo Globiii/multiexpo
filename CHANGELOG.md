@@ -1,6 +1,11 @@
 # MultiExpo changelog
 
 ## 0.5.2 – milestone 5: the camera stays on while saving
+- 0.5.1 camera result (first full-resolution save): MULTIEXP/AVERAGE/MEX00011.JPG, 2 layers, 6000x4000, 2.2 MB, EXIF
+  of the first shot, in 127 s: decoders 4 s, decode 35 s, blend 30 s, encode 56 s. PC recomputation from the
+  originals at full size: 47.9 dB, mean difference 0.6 levels. No seams: row-to-row change at strip boundaries 1.343
+  vs 1.332 at JPEG block rows that are not strip boundaries. A 5-layer save: decoders 12 s (native heap 2 -> 29 MB),
+  25 % after 67 s (about 4.5 min in all); the camera switched itself off before it finished.
 - User: the camera switched itself off mid-save (auto power-off; the save then restarts from the beginning).
 - While a save runs, auto power-off is held off with the camera framework's "apo" broadcast ("APO/NO", renewed every
   minute; TimeLapse and Recipe Lab use the same) and the screen is kept on. Given back ("APO/NORMAL") when the saves
