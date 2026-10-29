@@ -1,6 +1,10 @@
 # MultiExpo changelog
 
-## 0.4.3 – milestone 4: delete the whole stack
+## 0.4.3 – milestone 4: delete the whole stack – camera-tested 2026-10-29
+- Camera test: stacks of 2-10 layers in all four modes saved (MEX00003-7). Recomputed on the PC from the source
+  shots' previews with the same maths: 46-48.5 dB PSNR, mean difference 0.7 levels (JPEG noise). Film shoulder: values
+  over white end at a median of 244 instead of clipping. Composite ~5 s per layer, save ~8 s. Not exercised in this
+  run: delete-all and a battery pull mid-stack (Undo tested in 0.4.0, resume after reopening in 0.4.1).
 - Centre once offers "Centre again: save · Trash: delete all"; Trash asks once more, a second Trash deletes the stack.
   The single shots on the card are untouched; the working files are deleted by the composite thread.
 
