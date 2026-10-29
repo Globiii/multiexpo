@@ -76,13 +76,21 @@ public final class JpegWriter {
     private final byte[] outBuf = new byte[8192];
     private int outLen;
 
+    private final byte[] app1;
+
     /** Writes the headers; then give all rows top to bottom with write(), then finish(). */
     public JpegWriter(OutputStream out, int width, int height, int quality) throws IOException {
+        this(out, width, height, quality, null);
+    }
+
+    /** @param app1 an EXIF APP1 segment (Exif.app1) written instead of the JFIF header, or null */
+    public JpegWriter(OutputStream out, int width, int height, int quality, byte[] app1) throws IOException {
         if (width <= 0 || height <= 0 || width > 65535 || height > 65535)
             throw new IllegalArgumentException("size " + width + "x" + height);
         this.out = out;
         this.width = width;
         this.height = height;
+        this.app1 = app1;
         band = new int[width * 8];
         quality = Math.max(1, Math.min(100, quality));
         int scale = quality < 50 ? 5000 / quality : 200 - quality * 2;
@@ -285,8 +293,10 @@ public final class JpegWriter {
 
     private void writeHeaders() throws IOException {
         out.write(new byte[] { (byte) 0xFF, (byte) 0xD8 });  // SOI
-        // APP0 JFIF 1.01, no thumbnail, aspect 1:1
-        out.write(new byte[] { (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 });
+        if (app1 != null)
+            out.write(app1);  // EXIF files carry no JFIF segment
+        else  // APP0 JFIF 1.01, no thumbnail, aspect 1:1
+            out.write(new byte[] { (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 });
         // DQT: two 8-bit tables in zigzag order
         out.write(new byte[] { (byte) 0xFF, (byte) 0xDB, 0, (byte) 132 });
         out.write(0);

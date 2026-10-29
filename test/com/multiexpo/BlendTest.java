@@ -88,15 +88,10 @@ public class BlendTest {
         check(Math.abs(d1 / d0 - 1) < 0.01, "shoulder slope 1 at the join");
         check(out(Blend.ONE + 1, false) == 255, "without shoulder, over white clips");
 
-        // toArgb and half
+        // toArgb
         int[] argb = new int[1];
         Blend.toArgb(new char[] { (char) Blend.ONE, 0, (char) lin[128] }, 1, Blend.output(false), argb);
         check(argb[0] == 0xFFFF0080, "toArgb: " + Integer.toHexString(argb[0]));
-        char[] src = new char[4 * 2 * 3], dst = new char[2 * 1 * 3];
-        for (int i = 0; i < src.length; i += 3)
-            src[i] = (char) (i / 3 * 100);  // red: 0,100,200,300 / 400,500,600,700
-        Blend.half(src, 4, 2, dst, 0);
-        check(dst[0] == (0 + 100 + 400 + 500 + 2) / 4 && dst[3] == (200 + 300 + 600 + 700 + 2) / 4, "half averages 2x2");
 
         // speed on this machine for one 1616x64 strip, for reference (the camera is far slower)
         int n = 1616 * 64;

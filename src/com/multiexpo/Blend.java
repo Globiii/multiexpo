@@ -138,18 +138,4 @@ public final class Blend {
             argb[i] = 0xFF000000 | (out8[comp[j]] & 0xFF) << 16 | (out8[comp[j + 1]] & 0xFF) << 8
                     | (out8[comp[j + 2]] & 0xFF);
     }
-
-    /**
-     * Halves a composite in both directions (2x2 average in linear light), e.g. the 1616x1080 working composite to
-     * the 808x540 ghost composite. src rows are w wide; dst gets (w/2) x (rows/2).
-     */
-    public static void half(char[] src, int w, int rows, char[] dst, int dstOff) {
-        int hw = w / 2;
-        for (int y = 0; y + 1 < rows; y += 2) {
-            int a = y * w * 3, b = a + w * 3, d = dstOff + (y / 2) * hw * 3;
-            for (int x = 0; x < hw; x++, a += 6, b += 6, d += 3)
-                for (int c = 0; c < 3; c++)
-                    dst[d + c] = (char) ((src[a + c] + src[a + 3 + c] + src[b + c] + src[b + 3 + c] + 2) >> 2);
-        }
-    }
 }

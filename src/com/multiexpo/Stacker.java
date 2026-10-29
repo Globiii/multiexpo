@@ -1,13 +1,16 @@
 package com.multiexpo;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
 import android.graphics.Rect;
+import android.os.Debug;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
+import android.os.StatFs;
 import android.os.SystemClock;
 
 import java.io.BufferedInputStream;
@@ -18,79 +21,88 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 
 /**
  * Builds the stack's images on two worker threads, so live view and the keys never wait:
  *
- *  - ghost thread: blends each layer's preview at 1/2 (808x540) into an in-memory linear composite and publishes it
- *    as the ghost; about a second per layer, so the ghost follows the shots closely;
- *  - composite thread: blends each layer's preview at full size (1616x1080, milestone 4's low-resolution composite)
- *    in strips of STRIP rows into the working files on the card (Stack), then saves the JPEG when asked. It runs at
- *    background priority: with both threads busy, the ghost took 4-6 s instead of about 3 (0.4.0 log).
+ *  - ghost thread: blends each layer's embedded preview at 1/2 (808x540) into an in-memory linear composite and
+ *    publishes it as the ghost;
+ *  - full-resolution thread (background priority, so the ghost stays quick): first the waiting saves, each written as
+ *    a 24 MP JPEG strip by strip (JpegWriter, EXIF of the first layer); then, with the "per layer" setting, it keeps a
+ *    full-resolution working composite on the card up to date after every shot, so a save only has to encode it.
+ *    With "at save" (the default) a save renders the composite from the layers' files instead: no 144 MB working
+ *    files, and the card measured ~6.5-9 MB/s (0.4.x logs), so each per-layer step costs about a minute.
  *
  * Both work from the Stack alone (sync()): whatever changed (new layers, Undo, resume after power-off), each compares
- * the layer ids it holds with the stack's and does what is needed. The main thread only changes the stack and calls
- * sync(). Callbacks arrive on the main thread.
+ * the layer ids it holds with the stack's and does what is needed. Full-resolution images are never decoded whole:
+ * BitmapRegionDecoder gives STRIP rows at a time. Callbacks arrive on the main thread.
  */
 public final class Stacker {
     public interface Listener {
         /** A new ghost (the composite at screen size), or null for an empty stack. */
         void onGhost(Bitmap ghost, int layers);
 
-        /** The working composite caught up or fell behind (for the info line). */
-        void onProgress();
+        /** The working composite or a save moved on; percent is the running save's, -1 if none. */
+        void onProgress(int percent);
 
-        /** The stack was saved to file and a new, empty stack begins. */
-        void onSaved(File file);
+        /** A save is written. */
+        void onSaved(File file, int layers);
 
         void onError(String message);
     }
 
-    /** Rows per strip of the working composite (even: the ghost restore halves pairs of rows). */
-    private static final int STRIP = 64;
+    /** Rows per strip at full resolution: 6000 x 32 is 2.3 MB of strip buffers in the 24 MB heap. */
+    private static final int STRIP = 32;
+    private static final int JPEG_QUALITY = 92;
 
     private final Stack stack;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread ghostThread = new HandlerThread("MultiExpoGhostStack");
-    private final HandlerThread compThread = new HandlerThread("MultiExpoComposite",
-            Process.THREAD_PRIORITY_BACKGROUND);
-    private final Handler ghostWorker, compWorker;
-    /** Held while the composite thread writes or commits a slot, and while the ghost reads slots to restore. */
-    private final Object slotLock = new Object();
+    private final HandlerThread fullThread = new HandlerThread("MultiExpoFullRes", Process.THREAD_PRIORITY_BACKGROUND);
+    private final Handler ghostWorker, fullWorker;
     private volatile boolean closed;
+    private volatile boolean perLayer;
+    /** Per layer was given up for this run (card too full). */
+    private boolean perLayerOff;
 
     // ghost thread only
     private char[] ghostComp, ghostPrev;
     private int[] ghostIds = new int[0], ghostPrevIds;
     private int gw, gh;
-    private boolean ghostRestored;
 
     public Stacker(Stack stack, Listener listener) {
         this.stack = stack;
         this.listener = listener;
         ghostThread.start();
-        compThread.start();
+        fullThread.start();
         ghostWorker = new Handler(ghostThread.getLooper());
-        compWorker = new Handler(compThread.getLooper());
+        fullWorker = new Handler(fullThread.getLooper());
+    }
+
+    /** The "Full-res" setting: true blends every layer at full resolution right away, false renders at save. */
+    public void setPerLayer(boolean on) {
+        perLayer = on;
+        sync();
     }
 
     /** Something in the stack changed: both threads catch up. */
     public void sync() {
         ghostWorker.removeCallbacks(ghostSync);
         ghostWorker.post(ghostSync);
-        compWorker.removeCallbacks(compSync);
-        compWorker.post(compSync);
+        fullWorker.removeCallbacks(fullSync);
+        fullWorker.post(fullSync);
     }
 
     /** Stops after the current step; unfinished work is redone from the stack at the next start. */
     public void close() {
         closed = true;
         ghostWorker.removeCallbacksAndMessages(null);
-        compWorker.removeCallbacksAndMessages(null);
+        fullWorker.removeCallbacksAndMessages(null);
         ghostThread.quit();
-        compThread.quit();
+        fullThread.quit();
     }
 
     // ---------------------------------------------------------------- ghost thread
@@ -98,10 +110,6 @@ public final class Stacker {
     private final Runnable ghostSync = new Runnable() {
         public void run() {
             try {
-                if (!ghostRestored) {
-                    restoreGhost();
-                    ghostRestored = true;
-                }
                 boolean changed = false;
                 while (!closed) {
                     Stack.Layer[] layers = stack.snapshot();
@@ -123,7 +131,7 @@ public final class Stacker {
                         ghostPrevIds = null;
                         changed = true;
                     } else {
-                        Logger.i("ghost: starting again from the first layer");
+                        // a new stack, a deleted one, or the app just started: (re)build from the previews
                         ghostComp = ghostPrev = null;
                         ghostIds = new int[0];
                         ghostPrevIds = null;
@@ -175,7 +183,7 @@ public final class Stacker {
 
     private void publishGhost(Stack.Layer[] layers) {
         if (ghostComp == null || ghostIds.length == 0) {
-            post(null, 0);
+            postGhost(null, 0);
             return;
         }
         long t0 = SystemClock.elapsedRealtime();
@@ -183,10 +191,10 @@ public final class Stacker {
         Blend.toArgb(ghostComp, gw * gh, Blend.output(Stack.shoulder(layers, ghostIds.length)), px);
         Bitmap b = Bitmap.createBitmap(px, gw, gh, Bitmap.Config.ARGB_8888);
         Logger.d("ghost: " + ghostIds.length + " layers published in " + (SystemClock.elapsedRealtime() - t0) + " ms");
-        post(b, ghostIds.length);
+        postGhost(b, ghostIds.length);
     }
 
-    private void post(final Bitmap b, final int layers) {
+    private void postGhost(final Bitmap b, final int layers) {
         main.post(new Runnable() {
             public void run() {
                 if (closed) {
@@ -199,248 +207,318 @@ public final class Stacker {
         });
     }
 
-    /** At start: the ghost of a resumed stack, from the working composites on the card (no re-decoding). */
-    private void restoreGhost() throws IOException {
-        synchronized (slotLock) {
-            int[] ids = stack.curIds(), prevIds = stack.prevIds();
-            int w = stack.width(), h = stack.height();
-            if (ids.length == 0 || w == 0)
-                return;
-            long t0 = SystemClock.elapsedRealtime();
-            gw = w / 2;
-            gh = h / 2;
-            ghostComp = readHalf(stack.slotFile(stack.curSlot()), w, h);
-            ghostIds = ids;
-            if (prevIds != null) {
-                ghostPrev = prevIds.length == 0 ? null : readHalf(stack.slotFile(stack.prevSlot()), w, h);
-                ghostPrevIds = prevIds;
-            }
-            Logger.i("ghost restored from the card: " + ids.length + " layers"
-                    + (prevIds == null ? "" : ", undo " + prevIds.length) + " in "
-                    + (SystemClock.elapsedRealtime() - t0) + " ms");
-        }
-    }
+    // ---------------------------------------------------------------- full-resolution thread
 
-    private char[] readHalf(File f, int w, int h) throws IOException {
-        char[] half = new char[(w / 2) * (h / 2) * 3];
-        char[] strip = new char[w * STRIP * 3];
-        byte[] bytes = new byte[strip.length * 2];
-        InputStream in = new BufferedInputStream(new FileInputStream(f), 1 << 16);
-        try {
-            for (int y = 0; y < h; y += STRIP) {
-                int rows = Math.min(STRIP, h - y);
-                readStrip(in, bytes, strip, w * rows * 3);
-                Blend.half(strip, w, rows, half, (y / 2) * (w / 2) * 3);
-            }
-        } finally {
-            in.close();
-        }
-        return half;
-    }
-
-    // ---------------------------------------------------------------- composite thread
-
-    private final Runnable compSync = new Runnable() {
+    private final Runnable fullSync = new Runnable() {
         public void run() {
             try {
                 while (!closed) {
-                    Stack.Layer[] layers = stack.snapshot();
-                    int[] cur = stack.curIds(), prev = stack.prevIds();
-                    if (Stack.isPrefix(cur, layers)) {
-                        if (cur.length < layers.length) {
-                            if (!compBlend(layers, cur.length + 1))
-                                break;
-                            progress();
-                            continue;
-                        }
-                        if (stack.saveRequested() && layers.length > 0) {
-                            saveJpeg(layers);
-                            continue;
-                        }
-                        if (layers.length == 0)
-                            synchronized (slotLock) {
-                                stack.deleteSlotFiles();  // a deleted stack's working files (Trash after centre)
-                            }
-                        break;
-                    } else if (prev != null && Stack.isPrefix(prev, layers)) {
-                        synchronized (slotLock) {
-                            stack.commitUndo();
-                        }
-                        Logger.i("composite: undo to " + prev.length + " layers (" + stack.describe() + ")");
-                        progress();
-                    } else {
-                        Logger.i("composite: starting again from the first layer");
-                        synchronized (slotLock) {
-                            stack.resetComposite();
-                        }
+                    Stack.SaveJob job = stack.firstJob();
+                    if (job != null) {
+                        if (!runSave(job))
+                            break;  // failed once: tried again at the next start
+                        continue;
                     }
+                    if (!perLayer || perLayerOff || !perLayerStep())
+                        break;
                 }
             } catch (OutOfMemoryError e) {
-                Logger.e("composite: out of memory", e);
-                stack.cancelSave();  // never leave the shutter blocked by a save that failed
-                error("Out of memory building the composite.");
+                Logger.e("full-res: out of memory (native heap " + Debug.getNativeHeapAllocatedSize() / 1024 / 1024
+                        + " MB)", e);
+                error("Out of memory at full resolution.");
             } catch (Throwable t) {
-                Logger.e("composite sync failed", t);
-                stack.cancelSave();
-                error("Composite failed: " + t.getMessage());
+                Logger.e("full-res sync failed", t);
+                error("Full resolution failed: " + t.getMessage());
             }
         }
     };
 
+    /** One step of the per-layer composite. @return true if there may be more to do */
+    private boolean perLayerStep() throws IOException {
+        Stack.Layer[] layers = stack.snapshot();
+        int[] cur = stack.curIds(), prev = stack.prevIds();
+        if (Stack.isPrefix(cur, layers)) {
+            if (cur.length == layers.length)
+                return false;
+            return blendLayer(layers, cur.length + 1);
+        } else if (prev != null && Stack.isPrefix(prev, layers)) {
+            stack.commitUndo();
+            Logger.i("per layer: undo to " + prev.length + " layers (" + stack.describe() + ")");
+            progress(-1);
+        } else {
+            Logger.i("per layer: composite does not match the layers; starting again from the first");
+            stack.resetComposite();
+        }
+        return true;
+    }
+
     /**
-     * Blends layer n (1-based) into the working composite, strip by strip: the current composite's strip from its
-     * slot file, the layer's preview strip from a region decoder, the result into a free slot. Then commits it, unless
-     * the layers changed meanwhile (the result is dropped and the next sync starts from the stack again).
+     * Per layer: blends layer n (1-based) at full resolution into a new working composite, strip by strip (the current
+     * composite's strip from its file, the layer's strip from a region decoder on its JPEG). Then commits it, unless
+     * the layers changed meanwhile (dropped; the next step starts from the stack again).
      */
-    private boolean compBlend(Stack.Layer[] layers, int n) throws IOException {
+    private boolean blendLayer(Stack.Layer[] layers, int n) throws IOException {
         Stack.Layer layer = layers[n - 1];
-        long t0 = SystemClock.elapsedRealtime();
-        byte[] jpeg = CardImages.previewBytes(layer.file);
+        File jpeg = CardImages.jpegFor(layer.file);
         if (jpeg == null) {
-            error("Layer " + n + ": its picture could not be read.");
+            error("Layer " + n + ": its picture is not on the card.");
             return false;
         }
-        BitmapRegionDecoder dec = BitmapRegionDecoder.newInstance(jpeg, 0, jpeg.length, false);
+        long t0 = SystemClock.elapsedRealtime();
+        BitmapRegionDecoder dec = BitmapRegionDecoder.newInstance(jpeg.getPath(), false);
+        long tOpen = SystemClock.elapsedRealtime() - t0;
         try {
             int w = dec.getWidth(), h = dec.getHeight();
-            if (n == 1) {
-                stack.setSize(w, h);
-            } else if (w != stack.width() || h != stack.height()) {
-                error("Layer " + n + " is " + w + "x" + h + ", the stack " + stack.width() + "x" + stack.height() + ".");
+            if (n > 1 && (w != stack.width() || h != stack.height())) {
+                Logger.w("per layer: layer " + n + " is " + w + "x" + h + ", the composite " + stack.width() + "x"
+                        + stack.height() + "; starting again");
+                stack.resetComposite();
+                return true;
+            }
+            long need = (long) w * h * 6;
+            long free = freeCardBytes();
+            if (free >= 0 && free < need + 50L * 1024 * 1024) {
+                perLayerOff = true;
+                error("Card too full for \"per layer\" (" + free / (1024 * 1024) + " MB free). The stack is saved "
+                        + "\"at save\" instead.");
                 return false;
             }
-            synchronized (slotLock) {
-                int curSlot = stack.curSlot();
-                int slot = stack.freeSlot();
-                File outFile = stack.slotFile(slot);
-                outFile.getParentFile().mkdirs();
-                InputStream in = n > 1 ? new BufferedInputStream(new FileInputStream(stack.slotFile(curSlot)), 1 << 16)
-                        : null;
-                FileOutputStream fos = new FileOutputStream(outFile);
-                OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                long tDecode = 0, tBlend = 0, tIo = 0;
-                try {
-                    char[] comp = new char[w * STRIP * 3];
-                    byte[] bytes = new byte[comp.length * 2];
-                    int[] px = new int[w * STRIP];
-                    android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-                    o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                    Rect r = new Rect();
-                    for (int y = 0; y < h; y += STRIP) {
-                        if (closed)
-                            return false;  // not committed: redone at the next start
-                        int rows = Math.min(STRIP, h - y);
-                        long a = SystemClock.elapsedRealtime();
-                        r.set(0, y, w, y + rows);
-                        Bitmap strip = dec.decodeRegion(r, o);
-                        strip.getPixels(px, 0, w, 0, 0, w, rows);
-                        strip.recycle();
-                        long b = SystemClock.elapsedRealtime();
-                        if (in != null)
-                            readStrip(in, bytes, comp, w * rows * 3);
-                        long c = SystemClock.elapsedRealtime();
-                        Blend.apply(layer.mode, n, px, w * rows, comp);
-                        long d = SystemClock.elapsedRealtime();
-                        writeStrip(out, bytes, comp, w * rows * 3);
-                        tDecode += b - a;
-                        tBlend += d - c;
-                        tIo += (c - b) + (SystemClock.elapsedRealtime() - d);
-                    }
-                    out.flush();
-                    fos.getFD().sync();
-                } finally {
-                    out.close();
+            int curSlot = stack.curSlot();
+            int slot = stack.freeSlot();
+            File outFile = stack.slotFile(slot);
+            outFile.getParentFile().mkdirs();
+            InputStream in = n > 1 ? new BufferedInputStream(new FileInputStream(stack.slotFile(curSlot)), 1 << 16)
+                    : null;
+            FileOutputStream fos = new FileOutputStream(outFile);
+            OutputStream out = new BufferedOutputStream(fos, 1 << 16);
+            long tDecode = 0, tBlend = 0, tRead = 0, tWrite = 0;
+            try {
+                char[] comp = new char[w * STRIP * 3];
+                byte[] bytes = new byte[comp.length * 2];
+                int[] px = new int[w * STRIP];
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Rect r = new Rect();
+                for (int y = 0; y < h; y += STRIP) {
+                    if (closed || !Stack.isPrefix(Stack.ids(layers, n), stack.snapshot()))
+                        return !closed;  // not committed: redone (or no longer wanted)
+                    int rows = Math.min(STRIP, h - y);
+                    long a = SystemClock.elapsedRealtime();
+                    r.set(0, y, w, y + rows);
+                    Bitmap strip = dec.decodeRegion(r, o);
+                    strip.getPixels(px, 0, w, 0, 0, w, rows);
+                    strip.recycle();
+                    long b = SystemClock.elapsedRealtime();
                     if (in != null)
-                        in.close();
+                        readStrip(in, bytes, comp, w * rows * 3);
+                    long c = SystemClock.elapsedRealtime();
+                    Blend.apply(layer.mode, n, px, w * rows, comp);
+                    long d = SystemClock.elapsedRealtime();
+                    writeStrip(out, bytes, comp, w * rows * 3);
+                    long e = SystemClock.elapsedRealtime();
+                    tDecode += b - a;
+                    tRead += c - b;
+                    tBlend += d - c;
+                    tWrite += e - d;
                 }
-                boolean ok = stack.commit(slot, Stack.ids(layers, n));
-                Logger.i("composite: layer " + n + " " + Blend.NAMES[layer.mode] + " " + w + "x" + h + " -> slot "
-                        + slot + (ok ? "" : " (dropped: the layers changed)") + " in "
-                        + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend " + tBlend
-                        + ", card " + tIo + ")");
-                return ok;
+                long f = SystemClock.elapsedRealtime();
+                out.flush();
+                fos.getFD().sync();
+                tWrite += SystemClock.elapsedRealtime() - f;
+            } finally {
+                out.close();
+                if (in != null)
+                    in.close();
             }
+            if (n == 1)
+                stack.setSize(w, h);
+            boolean ok = stack.commit(slot, Stack.ids(layers, n));
+            long mb = (long) w * h * 6 / (1024 * 1024);
+            Logger.i("per layer: layer " + n + " " + Blend.NAMES[layer.mode] + " " + w + "x" + h + " -> slot " + slot
+                    + (ok ? "" : " (dropped: the layers changed)") + " in " + (SystemClock.elapsedRealtime() - t0)
+                    + " ms (open " + tOpen + ", decode " + tDecode + ", blend " + tBlend + ", card read " + tRead
+                    + (n > 1 ? " = " + rate(mb, tRead) : "") + ", card write " + tWrite + " = " + rate(mb, tWrite) + ")");
+            progress(-1);
+            return true;
         } finally {
             dec.recycle();
         }
     }
 
     /**
-     * Writes the current composite as a JPEG to MULTIEXP/<mode>/, strip by strip (JpegWriter: no full-size Bitmap; the 7 MB
-     * one Bitmap.compress needs did not fit the 24 MB heap, 0.4.0), then clears the stack.
+     * Writes a finished stack as a full-resolution JPEG to MULTIEXP/<mode>/: from its per-layer composite if it has
+     * one, otherwise rendered strip by strip from the layers' JPEGs (every layer's strip is decoded and blended in turn,
+     * which gives exactly what blending layer after layer would, since every mode works pixel by pixel).
      */
-    private void saveJpeg(Stack.Layer[] layers) throws IOException {
+    private boolean runSave(Stack.SaveJob job) throws IOException {
         long t0 = SystemClock.elapsedRealtime();
-        int w = stack.width(), h = stack.height();
-        File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
-        File dir = new File(root, folderFor(layers));
-        dir.mkdirs();
-        // numbers are unique across all mode folders (and the 0.4.x files directly in MULTIEXP/)
-        String[] folders = { "", "FILM", "AVERAGE", "LIGHTEN", "DARKEN", "MIXED" };
-        File file = null;
-        for (int i = 1; i < 100000 && file == null; i++) {
-            String name = CardNames.path("", i).replace("DSC", "MEX") + ".JPG";
-            boolean taken = false;
-            for (String f : folders)
-                taken |= new File(new File(root, f), name).exists();
-            if (!taken)
-                file = new File(dir, name);
-        }
-        if (file == null)
-            throw new IOException("no free file name in " + dir);
-        // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
-        File tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
-        synchronized (slotLock) {
-            byte[] out8 = Blend.output(Stack.shoulder(layers, layers.length));
-            char[] comp = new char[w * STRIP * 3];
-            byte[] bytes = new byte[comp.length * 2];
-            int[] px = new int[w * STRIP];
-            InputStream in = new BufferedInputStream(new FileInputStream(stack.slotFile(stack.curSlot())), 1 << 16);
+        Stack.Layer[] layers = job.layers;
+        int n = layers.length;
+        Logger.i("save " + job.id + ": " + n + " layers " + (job.slot >= 0 ? "from the per-layer composite (slot "
+                + job.slot + ")" : "rendered from the files") + ", heap " + heapMb() + ", native "
+                + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
+        BitmapRegionDecoder[] decs = new BitmapRegionDecoder[job.slot >= 0 ? 0 : n];
+        InputStream in = null;
+        File tmp = null;
+        try {
+            int w = job.width, h = job.height;
+            long tOpen = 0;
+            for (int i = 0; i < decs.length; i++) {
+                File jpeg = CardImages.jpegFor(layers[i].file);
+                if (jpeg == null)
+                    throw new IOException("layer " + (i + 1) + " (" + layers[i].file + ") is not on the card");
+                long a = SystemClock.elapsedRealtime();
+                decs[i] = BitmapRegionDecoder.newInstance(jpeg.getPath(), false);
+                tOpen += SystemClock.elapsedRealtime() - a;
+                if (i == 0) {
+                    w = decs[0].getWidth();
+                    h = decs[0].getHeight();
+                } else if (decs[i].getWidth() != w || decs[i].getHeight() != h) {
+                    throw new IOException("layer " + (i + 1) + " is " + decs[i].getWidth() + "x" + decs[i].getHeight()
+                            + ", layer 1 " + w + "x" + h);
+                }
+            }
+            if (decs.length > 0)
+                Logger.d("save " + job.id + ": " + n + " decoders open in " + tOpen + " ms, native heap "
+                        + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
+            if (job.slot >= 0)
+                in = new BufferedInputStream(new FileInputStream(stack.slotFile(job.slot)), 1 << 16);
+
+            byte[] exif = null;
+            File first = CardImages.jpegFor(layers[0].file);
+            if (first != null) {
+                RandomAccessFile f = new RandomAccessFile(first, "r");
+                try {
+                    exif = Exif.app1(f);
+                } finally {
+                    f.close();
+                }
+            }
+
+            File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
+            File dir = new File(root, Stack.folderFor(layers));
+            dir.mkdirs();
+            File file = freeName(root, dir);
+            // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
+            tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
             FileOutputStream fos = new FileOutputStream(tmp);
+            long tDecode = 0, tBlend = 0, tRead = 0, tEncode = 0;
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                JpegWriter jpeg = new JpegWriter(out, w, h, 95);
+                JpegWriter jpeg = new JpegWriter(out, w, h, JPEG_QUALITY, exif);
+                byte[] out8 = Blend.output(Stack.shoulder(layers, n));
+                char[] comp = new char[w * STRIP * 3];
+                byte[] bytes = in != null ? new byte[comp.length * 2] : null;
+                int[] px = new int[w * STRIP];
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Rect r = new Rect();
+                int lastPercent = -1;
                 for (int y = 0; y < h; y += STRIP) {
                     if (closed)
-                        throw new IOException("closed while saving");
+                        throw new IOException("closed while saving");  // the job stays queued
                     int rows = Math.min(STRIP, h - y);
-                    readStrip(in, bytes, comp, w * rows * 3);
+                    if (in != null) {
+                        long a = SystemClock.elapsedRealtime();
+                        readStrip(in, bytes, comp, w * rows * 3);
+                        tRead += SystemClock.elapsedRealtime() - a;
+                    } else {
+                        r.set(0, y, w, y + rows);
+                        for (int i = 0; i < n; i++) {
+                            long a = SystemClock.elapsedRealtime();
+                            Bitmap strip = decs[i].decodeRegion(r, o);
+                            strip.getPixels(px, 0, w, 0, 0, w, rows);
+                            strip.recycle();
+                            long b = SystemClock.elapsedRealtime();
+                            Blend.apply(layers[i].mode, i + 1, px, w * rows, comp);
+                            tDecode += b - a;
+                            tBlend += SystemClock.elapsedRealtime() - b;
+                        }
+                    }
+                    long a = SystemClock.elapsedRealtime();
                     Blend.toArgb(comp, w * rows, out8, px);
                     jpeg.write(px, 0, rows);
+                    tEncode += SystemClock.elapsedRealtime() - a;
+                    int percent = (int) ((long) (y + rows) * 100 / h);
+                    if (percent / 5 != lastPercent / 5) {
+                        lastPercent = percent;
+                        progress(percent);
+                    }
                 }
                 jpeg.finish();
                 out.flush();
                 fos.getFD().sync();
             } finally {
                 fos.close();
+            }
+            if (!tmp.renameTo(file))
+                throw new IOException("rename " + tmp + " failed");
+            tmp = null;
+            StringBuilder modes = new StringBuilder();
+            for (Stack.Layer l : layers)
+                modes.append(' ').append(Blend.NAMES[l.mode]);
+            Logger.i("saved " + file + ": " + n + " layers," + modes + ", " + w + "x" + h + ", "
+                    + file.length() / 1024 + " KB, EXIF " + (exif == null ? "none" : exif.length + " bytes") + " in "
+                    + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend " + tBlend
+                    + ", composite read " + tRead + ", encode " + tEncode + ")");
+            stack.jobDone(job);
+            final File saved = file;
+            final int count = n;
+            main.post(new Runnable() {
+                public void run() {
+                    if (!closed)
+                        listener.onSaved(saved, count);
+                }
+            });
+            progress(-1);
+            return true;
+        } catch (IOException e) {
+            if (closed)
+                return false;
+            return saveFailed(job, e);
+        } catch (OutOfMemoryError e) {
+            Logger.e("save " + job.id + ": out of memory, heap " + heapMb() + ", native "
+                    + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB", e);
+            return saveFailed(job, new IOException("out of memory"));
+        } finally {
+            for (BitmapRegionDecoder d : decs)
+                if (d != null)
+                    d.recycle();
+            if (in != null)
                 in.close();
-            }
+            if (tmp != null)
+                tmp.delete();
         }
-        if (!tmp.renameTo(file))
-            throw new IOException("rename " + tmp + " failed");
-        StringBuilder modes = new StringBuilder();
-        for (Stack.Layer l : layers)
-            modes.append(' ').append(Blend.NAMES[l.mode]);
-        Logger.i("saved " + file + ": " + layers.length + " layers," + modes + ", " + w + "x" + h + " in "
-                + (SystemClock.elapsedRealtime() - t0) + " ms");
-        synchronized (slotLock) {
-            stack.clear();
-        }
-        final File saved = file;
-        main.post(new Runnable() {
-            public void run() {
-                if (!closed)
-                    listener.onSaved(saved);
-            }
-        });
     }
 
-    /** MULTIEXP/ subfolder (8.3) of a saved stack: its blend mode, or MIXED if its layers use more than one. */
-    static String folderFor(Stack.Layer[] layers) {
-        for (Stack.Layer l : layers)
-            if (l.mode != layers[0].mode)
-                return "MIXED";
-        return Blend.NAMES[layers[0].mode].toUpperCase();
+    /**
+     * A save that fails twice is given up (the shots stay on the card), so one bad stack cannot block all others.
+     * @return true to go on with the next work, false to stop until the next start (the job stays first in line)
+     */
+    private boolean saveFailed(Stack.SaveJob job, IOException e) throws IOException {
+        Logger.e("save " + job.id + " failed", e);
+        progress(-1);
+        if (stack.jobFailed(job) >= 2) {
+            stack.jobDone(job);
+            error("Saving a stack failed twice (" + e.getMessage() + "). Its shots are still on the card.");
+            return true;
+        }
+        error("Saving failed (" + e.getMessage() + "). It is tried again at the next start.");
+        return false;
+    }
+
+    /** A MEXnnnnn.JPG name in dir whose number no mode folder (nor MULTIEXP/ itself, 0.4.x) uses yet. */
+    private static File freeName(File root, File dir) throws IOException {
+        String[] folders = { "", "FILM", "AVERAGE", "LIGHTEN", "DARKEN", "MIXED" };
+        for (int i = 1; i < 100000; i++) {
+            String name = CardNames.path("", i).replace("DSC", "MEX") + ".JPG";
+            boolean taken = false;
+            for (String f : folders)
+                taken |= new File(new File(root, f), name).exists();
+            if (!taken)
+                return new File(dir, name);
+        }
+        throw new IOException("no free file name in " + root);
     }
 
     // ---------------------------------------------------------------- shared
@@ -462,11 +540,30 @@ public final class Stacker {
         out.write(bytes, 0, count * 2);
     }
 
-    private void progress() {
+    static long freeCardBytes() {
+        try {
+            StatFs fs = new StatFs(Environment.getExternalStorageDirectory().getPath());
+            return (long) fs.getAvailableBlocks() * fs.getBlockSize();
+        } catch (Throwable t) {
+            Logger.w("free space unknown", t);
+            return -1;
+        }
+    }
+
+    private static String rate(long mb, long ms) {
+        return ms <= 0 ? "?" : (mb * 10000 / ms) / 10.0 + " MB/s";
+    }
+
+    private static String heapMb() {
+        Runtime rt = Runtime.getRuntime();
+        return (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024) + "/" + rt.maxMemory() / (1024 * 1024) + " MB";
+    }
+
+    private void progress(final int percent) {
         main.post(new Runnable() {
             public void run() {
                 if (!closed)
-                    listener.onProgress();
+                    listener.onProgress(percent);
             }
         });
     }

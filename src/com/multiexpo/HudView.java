@@ -7,7 +7,7 @@ import android.graphics.RectF;
 
 /**
  * The shooting screen's info line over live view (both displays): mode, shutter, aperture and ISO on the left, the
- * stack status (layers, blend mode, ghost) on the right.
+ * stack status (layers, blend mode, ghost) on the right; background saves top right.
  */
 public class HudView extends FilmView {
     private final Paint strip = new Paint();
@@ -18,7 +18,7 @@ public class HudView extends FilmView {
     private final Paint box = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
 
-    private String mode = "", shutter = "", aperture = "", iso = "", status = "";
+    private String mode = "", shutter = "", aperture = "", iso = "", status = "", note = "";
 
     public HudView(Context context) {
         super(context);
@@ -29,8 +29,12 @@ public class HudView extends FilmView {
         box.setColor(Theme.AMBER);
     }
 
-    /** @param status right-aligned stack status, e.g. "3 layers · Film · ghost 50%"; "" for none */
-    public void set(String mode, String shutter, String aperture, String iso, String status) {
+    /**
+     * @param status right-aligned stack status, e.g. "3 layers · Film · ghost 50%"; "" for none
+     * @param note top right, e.g. "SAVING 35%"; "" for none
+     */
+    public void set(String mode, String shutter, String aperture, String iso, String status, String note) {
+        this.note = note;
         this.mode = mode;
         this.shutter = shutter;
         this.aperture = aperture;
@@ -62,5 +66,10 @@ public class HudView extends FilmView {
 
         if (status.length() > 0)
             c.drawText(status, w - 14 - amber.measureText(status), base, amber);
+        if (note.length() > 0) {
+            float tw = amber.measureText(note) + 16;
+            c.drawRect(w - tw - 10, 10, w - 10, 36, strip);
+            c.drawText(note, w - tw - 2, 29, amber);
+        }
     }
 }

@@ -1,5 +1,18 @@
 # MultiExpo changelog
 
+## 0.5.0 – milestone 5 (full resolution)
+- Decision with the user: the plan's per-layer 144 MB working file costs about a minute per layer on this card
+  (~6.5-9 MB/s, 0.4.x logs). Both ways are offered as a setting, "Full-res": "at save" (default) renders the 24 MP
+  composite from the layers' JPEGs when saving, strip by strip (every mode is per pixel, so the result is the same);
+  "per layer" keeps a full-resolution working composite on the card (MULTIEXP/WORK/Cn.RAW) after every shot, and a
+  save only encodes it. Java first (JpegWriter); native libjpeg only if the measured save is too slow.
+- Saves run in the background as a queue (stack.json "saves"): a new stack starts at once; a save interrupted by MENU
+  or power-off starts again at the next start; one failing twice is given up (the shots stay on the card).
+- Output: MULTIEXP/<MODE>/MEXnnnnn.JPG, 6000x4000, quality 92, EXIF of the first layer (`Exif`: APP1 copied whole,
+  thumbnail link cut).
+- Fn opens the settings panel (`SettingsView`): Ghost on/off, Full-res at save / per layer.
+- The 1616x1080 working composite of milestone 4 is gone; the ghost is rebuilt from the previews after a restart.
+
 ## 0.4.4 – Lighten/Darken by whole pixel, saves sorted by mode
 - User, on MEX00005/6: Lighten and Darken "look weird with the colours". Per-channel comparison mixed channels of
   different shots (blue mat + orange desk -> magenta in Lighten, green in Darken). Now the whole pixel with the
