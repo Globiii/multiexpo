@@ -7,7 +7,7 @@ import android.graphics.RectF;
 
 /**
  * The shooting screen's info line over live view (both displays): mode, shutter, aperture and ISO on the left, the
- * stack status (layers, blend mode, ghost) on the right; background saves top right.
+ * stack status (layers, blend mode, ghost) on the right; a background save as a band with a progress bar on top.
  */
 public class HudView extends FilmView {
     private final Paint strip = new Paint();
@@ -19,6 +19,10 @@ public class HudView extends FilmView {
     private final RectF r = new RectF();
 
     private String mode = "", shutter = "", aperture = "", iso = "", status = "", note = "";
+    /** Progress bar under the note, 0..100; -1 for none. */
+    private int percent = -1;
+    private final Paint bar = new Paint();
+    private final Paint barBack = new Paint();
 
     public HudView(Context context) {
         super(context);
@@ -27,14 +31,21 @@ public class HudView extends FilmView {
         box.setStyle(Paint.Style.STROKE);
         box.setStrokeWidth(2);
         box.setColor(Theme.AMBER);
+        bar.setColor(Theme.AMBER);
+        barBack.setColor(Theme.SCRIM);
+    }
+
+    /** Top of the screen: what is being saved, with a progress bar (percent -1: none). note "" hides both. */
+    public void setSave(String note, int percent) {
+        this.note = note;
+        this.percent = percent;
+        invalidate();
     }
 
     /**
      * @param status right-aligned stack status, e.g. "3 layers · Film · ghost 50%"; "" for none
-     * @param note top right, e.g. "SAVING 35%"; "" for none
      */
-    public void set(String mode, String shutter, String aperture, String iso, String status, String note) {
-        this.note = note;
+    public void set(String mode, String shutter, String aperture, String iso, String status) {
         this.mode = mode;
         this.shutter = shutter;
         this.aperture = aperture;
@@ -67,9 +78,13 @@ public class HudView extends FilmView {
         if (status.length() > 0)
             c.drawText(status, w - 14 - amber.measureText(status), base, amber);
         if (note.length() > 0) {
-            float tw = amber.measureText(note) + 16;
-            c.drawRect(w - tw - 10, 10, w - 10, 36, strip);
-            c.drawText(note, w - tw - 2, 29, amber);
+            // a band across the top: the text, and a bar that fills as the save goes on
+            c.drawRect(0, 0, w, 40, strip);
+            c.drawText(note, 14, 22, mono);
+            if (percent >= 0) {
+                c.drawRect(14, 30, w - 14, 36, barBack);
+                c.drawRect(14, 30, 14 + (w - 28) * percent / 100f, 36, bar);
+            }
         }
     }
 }

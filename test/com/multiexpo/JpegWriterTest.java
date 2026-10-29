@@ -19,6 +19,8 @@ public class JpegWriterTest {
     /** A test picture: gradients in all three channels, a hard edge, and some noise. */
     /** True: a smooth gradient instead of the harsh pattern. */
     static boolean smooth;
+    /** True: the harsh pattern in grey, so only luminance (kept at full resolution) is tested. */
+    static boolean grey;
 
     static int pixel(int x, int y, int w, int h) {
         int r = x * 255 / Math.max(1, w - 1);
@@ -28,6 +30,8 @@ public class JpegWriterTest {
         int b = (x / 7 + y / 5) % 2 == 0 ? 40 : 220;
         if (x > w / 2 && y > h / 2)
             b = (x * 31 + y * 17) & 0xFF;
+        if (grey)
+            return 0xFF000000 | b << 16 | b << 8 | b;
         return 0xFF000000 | r << 16 | g << 8 | b;
     }
 
@@ -64,19 +68,28 @@ public class JpegWriterTest {
     public static void main(String[] args) throws Exception {
         double p = psnr(1616, 1080, 64, 92);
         System.out.println("  1616x1080 q92 in 64-row strips: PSNR " + Math.round(p * 10) / 10.0 + " dB");
-        // the JDK's encoder at 0.92 (4:2:0) reaches 19.9 dB on this harsh pattern; 4:4:4 here gives 33.4
-        check(p > 32, "1616x1080 quality 92 PSNR " + p);
+        // a colour change every pixel: 4:2:0 cannot hold it. The JDK's encoder (also 4:2:0) gets 19.9 dB here too
+        check(p > 19, "1616x1080 quality 92 PSNR " + p);
+        grey = true;
+        double pg = psnr(1616, 1080, 64, 92);
+        System.out.println("  same pattern in grey (luminance only): PSNR " + Math.round(pg * 10) / 10.0 + " dB");
+        check(pg > 32, "grey pattern PSNR " + pg);
         smooth = true;
         double ps = psnr(1616, 1080, 64, 92);
         smooth = false;
         System.out.println("  smooth gradient: PSNR " + Math.round(ps * 10) / 10.0 + " dB");
         check(ps > 48, "smooth gradient PSNR " + ps + " (the JDK's encoder: 51.1)");
         // sizes not a multiple of 8, odd strip heights, tiny images
+        // sizes not a multiple of 16, odd strip heights, tiny images (still grey)
         for (int[] c : new int[][] { { 37, 29, 5 }, { 8, 8, 8 }, { 1, 1, 1 }, { 100, 17, 3 }, { 9, 65, 64 } }) {
             double q = psnr(c[0], c[1], c[2], 92);
             check(q > 28, c[0] + "x" + c[1] + " in " + c[2] + "-row strips: PSNR " + q);
         }
         check(psnr(64, 64, 8, 100) > psnr(64, 64, 8, 50), "higher quality, closer to the original");
+        grey = false;
+        smooth = true;
+        check(psnr(37, 29, 5, 92) > 40, "odd size in colour (smooth)");
+        smooth = false;
         try {
             JpegWriter jw = new JpegWriter(new ByteArrayOutputStream(), 16, 16, 90);
             jw.write(new int[16 * 8], 0, 8);

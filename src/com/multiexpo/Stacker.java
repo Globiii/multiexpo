@@ -357,6 +357,7 @@ public final class Stacker {
         Logger.i("save " + job.id + ": " + n + " layers " + (job.slot >= 0 ? "from the per-layer composite (slot "
                 + job.slot + ")" : "rendered from the files") + ", heap " + heapMb() + ", native "
                 + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
+        deleteTmpFiles();  // one save at a time: any .TMP is left from one that was interrupted
         BitmapRegionDecoder[] decs = new BitmapRegionDecoder[job.slot >= 0 ? 0 : n];
         InputStream in = null;
         File tmp = null;
@@ -440,7 +441,11 @@ public final class Stacker {
                     jpeg.write(px, 0, rows);
                     tEncode += SystemClock.elapsedRealtime() - a;
                     int percent = (int) ((long) (y + rows) * 100 / h);
-                    if (percent / 5 != lastPercent / 5) {
+                    if (percent != lastPercent) {
+                        if (percent / 25 != lastPercent / 25 && lastPercent >= 0)
+                            Logger.d("save " + job.id + ": " + percent + "% after "
+                                    + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend "
+                                    + tBlend + ", composite read " + tRead + ", encode " + tEncode + ")");
                         lastPercent = percent;
                         progress(percent);
                     }
@@ -505,6 +510,19 @@ public final class Stacker {
         }
         error("Saving failed (" + e.getMessage() + "). It is tried again at the next start.");
         return false;
+    }
+
+    private static void deleteTmpFiles() {
+        File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
+        File[] dirs = root.listFiles();
+        for (int i = 0; dirs != null && i < dirs.length; i++) {
+            File[] files = dirs[i].isDirectory() ? dirs[i].listFiles() : null;
+            for (int k = 0; files != null && k < files.length; k++)
+                if (files[k].getName().endsWith(".TMP")) {
+                    Logger.i("deleting " + files[k] + " (an interrupted save)");
+                    files[k].delete();
+                }
+        }
     }
 
     /** A MEXnnnnn.JPG name in dir whose number no mode folder (nor MULTIEXP/ itself, 0.4.x) uses yet. */

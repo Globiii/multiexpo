@@ -1,5 +1,15 @@
 # MultiExpo changelog
 
+## 0.5.1 – milestone 5: faster encoder, visible progress
+- 0.5.0 camera test: no full-resolution save finished. Each started (2 region decoders opened in ~4 s, native heap
+  2 -> 11 MB), reached about 1 % in 3 s, and the user left; it restarted from the beginning at every start. The small
+  "SAVING x%" label was not noticed.
+- JpegWriter: 4:2:0 (as the camera's JPEGs) and one colour conversion per pixel: 1.7x faster and 40 % smaller at
+  24 MP on the PC. Same result as the JDK's encoder (19.9 / 51.1 dB on the test images).
+- A band across the top while saving: "Saving 2 layers  35%  (1 more waiting)" with a progress bar; "Ready: MULTIEXP/
+  AVERAGE/MEX00011.JPG" for 8 s when done. MENU while saving asks once more (leaving restarts the save).
+- Timing in the log every 25 %; stale .TMP files of interrupted saves are deleted.
+
 ## 0.5.0 – milestone 5 (full resolution)
 - Decision with the user: the plan's per-layer 144 MB working file costs about a minute per layer on this card
   (~6.5-9 MB/s, 0.4.x logs). Both ways are offered as a setting, "Full-res": "at save" (default) renders the 24 MP

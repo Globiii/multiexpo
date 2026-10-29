@@ -7,8 +7,9 @@ import java.io.OutputStream;
  * A baseline JPEG encoder that takes the image a few rows at a time, so no full-size bitmap ever exists. The app's
  * heap is 24 MB (0.4.0 log); Bitmap.compress needs the whole image as one Bitmap (7 MB at 1616x1080 already failed).
  *
- * Plain baseline JFIF: YCbCr 4:4:4 (no chroma subsampling, so strips need only 8 rows), the standard tables of the
- * JPEG specification (Annex K) scaled for the quality as libjpeg does, AAN floating-point forward DCT.
+ * Plain baseline JPEG: YCbCr 4:2:0 (colour at half resolution, as the camera's own JPEGs; half the work of 4:4:4,
+ * which made a 24 MP save take minutes, 0.5.0), the standard tables of the JPEG specification (Annex K) scaled for the
+ * quality as libjpeg does, AAN floating-point forward DCT. Each pixel is converted to YCbCr once, as its row arrives.
  * No android.* imports: tested by tools/test.sh against the JDK's JPEG decoder.
  */
 public final class JpegWriter {
@@ -66,8 +67,10 @@ public final class JpegWriter {
     private final int[][] dcLumaCode = huff(DC_LUMA_BITS, DC_LUMA_VAL), dcChromaCode = huff(DC_CHROMA_BITS, DC_CHROMA_VAL);
     private final int[][] acLumaCode = huff(AC_LUMA_BITS, AC_LUMA_VAL), acChromaCode = huff(AC_CHROMA_BITS, AC_CHROMA_VAL);
 
-    /** Rows waiting for a full 8-row band (0xAARRGGBB). */
-    private final int[] band;
+    /** Width rounded up to whole 16x16 MCUs; padding columns repeat the last pixel. */
+    private final int wPad;
+    /** The rows of the current 16-row band, as Y, Cb and Cr (level-shifted), wPad per row. */
+    private final float[] yPlane, cbPlane, crPlane;
     private int bandRows, rowsDone;
     private final float[] blk = new float[64];
     private final int[] coef = new int[64];
@@ -91,7 +94,10 @@ public final class JpegWriter {
         this.width = width;
         this.height = height;
         this.app1 = app1;
-        band = new int[width * 8];
+        wPad = (width + 15) & ~15;
+        yPlane = new float[wPad * 16];
+        cbPlane = new float[wPad * 16];
+        crPlane = new float[wPad * 16];
         quality = Math.max(1, Math.min(100, quality));
         int scale = quality < 50 ? 5000 / quality : 200 - quality * 2;
         for (int i = 0; i < 64; i++) {
@@ -112,8 +118,15 @@ public final class JpegWriter {
         for (int r = 0; r < rows; r++) {
             if (rowsDone + bandRows >= height)
                 throw new IllegalStateException("more rows than the image has");
-            System.arraycopy(argb, offset + r * width, band, bandRows * width, width);
-            if (++bandRows == 8)
+            int src = offset + r * width, dst = bandRows * wPad;
+            for (int x = 0; x < wPad; x++, dst++) {
+                int p = argb[src + (x < width ? x : width - 1)];
+                float rr = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                yPlane[dst] = 0.299f * rr + 0.587f * g + 0.114f * b - 128;
+                cbPlane[dst] = -0.168736f * rr - 0.331264f * g + 0.5f * b;
+                crPlane[dst] = 0.5f * rr - 0.418688f * g - 0.081312f * b;
+            }
+            if (++bandRows == 16)
                 encodeBand();
         }
     }
@@ -123,12 +136,16 @@ public final class JpegWriter {
         if (rowsDone + bandRows != height)
             throw new IllegalStateException("got " + (rowsDone + bandRows) + " of " + height + " rows");
         if (bandRows > 0) {
-            for (int r = bandRows; r < 8; r++)
-                System.arraycopy(band, (bandRows - 1) * width, band, r * width, width);
+            int last = (bandRows - 1) * wPad;
+            for (int r = bandRows; r < 16; r++) {
+                System.arraycopy(yPlane, last, yPlane, r * wPad, wPad);
+                System.arraycopy(cbPlane, last, cbPlane, r * wPad, wPad);
+                System.arraycopy(crPlane, last, crPlane, r * wPad, wPad);
+            }
             int real = bandRows;
-            bandRows = 8;
+            bandRows = 16;
             encodeBand();
-            rowsDone -= 8 - real;
+            rowsDone -= 16 - real;
         }
         if (bitCnt > 0)
             putBits(0x7F, 7);  // pad the last byte with 1 bits
@@ -140,41 +157,46 @@ public final class JpegWriter {
 
     // ---------------------------------------------------------------- encoding
 
+    /** One row of 16x16 MCUs: four Y blocks, then one Cb and one Cr block averaged over 2x2 pixels. */
     private void encodeBand() throws IOException {
-        for (int bx = 0; bx < width; bx += 8) {
-            for (int comp = 0; comp < 3; comp++) {
-                // gather the 8x8 block of this component, level-shifted; columns past the edge repeat the last one
-                for (int y = 0, i = 0; y < 8; y++) {
-                    int row = y * width;
-                    for (int x = 0; x < 8; x++, i++) {
-                        int p = band[row + Math.min(bx + x, width - 1)];
-                        float r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                        float v;
-                        if (comp == 0)
-                            v = 0.299f * r + 0.587f * g + 0.114f * b - 128;
-                        else if (comp == 1)
-                            v = -0.168736f * r - 0.331264f * g + 0.5f * b;
-                        else
-                            v = 0.5f * r - 0.418688f * g - 0.081312f * b;
-                        blk[i] = v;
+        for (int mx = 0; mx < wPad; mx += 16) {
+            for (int by = 0; by < 16; by += 8)
+                for (int bx = 0; bx < 16; bx += 8) {
+                    for (int y = 0, i = 0; y < 8; y++) {
+                        int row = (by + y) * wPad + mx + bx;
+                        for (int x = 0; x < 8; x++, i++)
+                            blk[i] = yPlane[row + x];
                     }
-                }
-                fdct(blk);
-                float[] div = comp == 0 ? lumaDiv : chromaDiv;
-                for (int i = 0; i < 64; i++) {
-                    float q = blk[i] * div[i];
-                    coef[i] = (int) (q < 0 ? q - 0.5f : q + 0.5f);
-                }
-                if (comp == 0)
+                    quantize(lumaDiv);
                     prevY = encodeBlock(prevY, dcLumaCode, acLumaCode);
-                else if (comp == 1)
-                    prevCb = encodeBlock(prevCb, dcChromaCode, acChromaCode);
-                else
-                    prevCr = encodeBlock(prevCr, dcChromaCode, acChromaCode);
-            }
+                }
+            subsample(cbPlane, mx);
+            quantize(chromaDiv);
+            prevCb = encodeBlock(prevCb, dcChromaCode, acChromaCode);
+            subsample(crPlane, mx);
+            quantize(chromaDiv);
+            prevCr = encodeBlock(prevCr, dcChromaCode, acChromaCode);
         }
-        rowsDone += 8;
+        rowsDone += 16;
         bandRows = 0;
+    }
+
+    /** blk = the 8x8 chroma block of the MCU at column mx: each value the mean of 2x2 pixels. */
+    private void subsample(float[] plane, int mx) {
+        for (int y = 0, i = 0; y < 8; y++) {
+            int a = 2 * y * wPad + mx, b = a + wPad;
+            for (int x = 0; x < 8; x++, i++, a += 2, b += 2)
+                blk[i] = (plane[a] + plane[a + 1] + plane[b] + plane[b + 1]) * 0.25f;
+        }
+    }
+
+    /** DCT of blk, then coef = blk / quantizer, rounded. */
+    private void quantize(float[] div) {
+        fdct(blk);
+        for (int i = 0; i < 64; i++) {
+            float q = blk[i] * div[i];
+            coef[i] = (int) (q < 0 ? q - 0.5f : q + 0.5f);
+        }
     }
 
     /** AAN forward DCT in place (rows, then columns); outputs are scaled by AAN factors * 8, undone in *Div. */
@@ -305,9 +327,9 @@ public final class JpegWriter {
         out.write(1);
         for (int k = 0; k < 64; k++)
             out.write(chromaQ[ZIGZAG[k]]);
-        // SOF0: 8-bit, height, width, 3 components, all 1x1 sampling; Y uses table 0, Cb/Cr table 1
+        // SOF0: 8-bit, height, width, 3 components; Y sampled 2x2 (table 0), Cb and Cr 1x1 (table 1): 4:2:0
         out.write(new byte[] { (byte) 0xFF, (byte) 0xC0, 0, 17, 8, (byte) (height >> 8), (byte) height,
-                (byte) (width >> 8), (byte) width, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1 });
+                (byte) (width >> 8), (byte) width, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1 });
         writeHuffman(0x00, DC_LUMA_BITS, DC_LUMA_VAL);
         writeHuffman(0x10, AC_LUMA_BITS, AC_LUMA_VAL);
         writeHuffman(0x01, DC_CHROMA_BITS, DC_CHROMA_VAL);

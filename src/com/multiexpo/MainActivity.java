@@ -55,6 +55,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)" };
     /** Centre must be pressed again within this time to save. */
     private static final int CONFIRM_MS = 4000;
+    private static final int SAVED_MESSAGE_MS = 8000;
     /** MENU waits at most this long for the files of shots just taken (AnalogSim's "Rewinding"). */
     private static final int LEAVE_WAIT_MS = 4000;
     /** Free card space needed to start a stack: three 10.5 MB working files and the JPEG, with margin. */
@@ -83,6 +84,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** Trash after centre: Trash again deletes the whole stack. */
     private boolean confirmDelete;
     private boolean leaving;
+    /** MENU was pressed once while saving: the next MENU leaves. */
+    private boolean menuConfirm;
     /** The stack's preview size (width, height), to refuse a layer of another size (e.g. 16:9 after 3:2). */
     private int[] stackSize;
     private HudView hud;
@@ -520,7 +523,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     public void onSaved(File file, int layers) {
-        showMessage("Saved " + file.getParentFile().getName() + "/" + file.getName() + " (" + layers + " layers).");
+        showMessage("Ready: MULTIEXP/" + file.getParentFile().getName() + "/" + file.getName() + " (" + layers
+                + " layers)", SAVED_MESSAGE_MS);
         updateInfo();
     }
 
@@ -538,6 +542,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             settings.setVisibility(View.GONE);
             return;
         }
+        if (stack.jobCount() > 0 && !menuConfirm) {
+            // leaving stops the save; it starts again from the beginning next time (0.5.0: users left mid-save)
+            menuConfirm = true;
+            showMessage("Saving " + Math.max(0, savePercent) + "%. Leaving restarts it next time. MENU again to "
+                    + "leave.");
+            handler.removeCallbacks(endMenuConfirm);
+            handler.postDelayed(endMenuConfirm, CONFIRM_MS);
+            return;
+        }
         if (stack.jobCount() > 0)
             Logger.i("MENU while saving: the save starts again at the next start");
         if (awaitingFile.isEmpty() || leaving) {
@@ -549,6 +562,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         showMessage("Keeping the last picture...");
         handler.postDelayed(leaveNow, LEAVE_WAIT_MS);
     }
+
+    private final Runnable endMenuConfirm = new Runnable() {
+        public void run() { menuConfirm = false; }
+    };
 
     private final Runnable leaveNow = new Runnable() {
         public void run() {
@@ -686,9 +703,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             return;  // onCreate: the ghost is set up before the info line exists
         if (camera != null)
             hud.set(camera.modeLabel(), camera.shutterText(), camera.apertureText(), camera.isoText(),
-                    status(), saveStatus());
+                    status());
         else
-            hud.set("", "", "", "", status(), saveStatus());
+            hud.set("", "", "", "", status());
+        hud.setSave(saveStatus(), stack != null && stack.jobCount() > 0 ? Math.max(0, savePercent) : -1);
     }
 
     private String status() {
@@ -702,20 +720,26 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         return s.toString();
     }
 
-    /** Top right: the saves in the background, e.g. "SAVING 35%  +1". */
+    /** The band on top while saves run in the background, e.g. "Saving 2 layers  35%  (1 more waiting)". */
     private String saveStatus() {
-        int jobs = stack == null ? 0 : stack.jobCount();
-        if (jobs == 0)
+        Stack.SaveJob job = stack == null ? null : stack.firstJob();
+        if (job == null)
             return "";
-        return "SAVING" + (savePercent >= 0 ? " " + savePercent + "%" : "") + (jobs > 1 ? "  +" + (jobs - 1) : "");
+        int more = stack.jobCount() - 1;
+        return "Saving " + job.layers.length + " layers  " + (savePercent >= 0 ? savePercent + "%" : "starting")
+                + (more > 0 ? "  (" + more + " more waiting)" : "");
     }
 
     private void showMessage(String text) {
+        showMessage(text, MESSAGE_MS);
+    }
+
+    private void showMessage(String text, int ms) {
         Logger.i("message: " + text);
         message.setText(text);
         message.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideMessage);
-        handler.postDelayed(hideMessage, MESSAGE_MS);
+        handler.postDelayed(hideMessage, ms);
     }
 
     private final Runnable hideMessage = new Runnable() {
