@@ -56,6 +56,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** Centre must be pressed again within this time to save. */
     private static final int CONFIRM_MS = 4000;
     private static final int SAVED_MESSAGE_MS = 8000;
+    /** The auto power-off hold is renewed this often while saving (Recipe Lab: every minute). */
+    private static final int APO_RENEW_MS = 60000;
     /** MENU waits at most this long for the files of shots just taken (AnalogSim's "Rewinding"). */
     private static final int LEAVE_WAIT_MS = 4000;
     /** Free card space needed to start a stack: three 10.5 MB working files and the JPEG, with margin. */
@@ -86,6 +88,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private boolean leaving;
     /** MENU was pressed once while saving: the next MENU leaves. */
     private boolean menuConfirm;
+    /** Between onResume and onPause: only then may the camera be kept awake. */
+    private boolean resumed;
     /** The stack's preview size (width, height), to refuse a layer of another size (e.g. 16:9 after 3:2). */
     private int[] stackSize;
     private HudView hud;
@@ -202,12 +206,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             camera = null;
         }
         leaving = false;
+        resumed = true;
         updateInfo();
     }
 
     @Override
     protected void onPause() {
         Logger.i("onPause");
+        resumed = false;
+        keepAwake(false);  // the save stops with the app; the camera's auto power-off comes back
         handler.removeCallbacksAndMessages(null);
         if (camera != null) {
             camera.release();
@@ -707,6 +714,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         else
             hud.set("", "", "", "", status());
         hud.setSave(saveStatus(), stack != null && stack.jobCount() > 0 ? Math.max(0, savePercent) : -1);
+        keepAwake(resumed && stack != null && stack.jobCount() > 0);
     }
 
     private String status() {
@@ -719,6 +727,29 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         s.append("  ·  ghost ").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
         return s.toString();
     }
+
+    /** While a save runs: no auto power-off and the screen stays on; afterwards the camera's own settings again. */
+    private void keepAwake(boolean on) {
+        if (on == AutoPowerOff.held())
+            return;
+        AutoPowerOff.set(this, on);
+        if (on) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            handler.postDelayed(renewAwake, APO_RENEW_MS);
+        } else {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            handler.removeCallbacks(renewAwake);
+        }
+    }
+
+    private final Runnable renewAwake = new Runnable() {
+        public void run() {
+            if (!AutoPowerOff.held())
+                return;
+            AutoPowerOff.set(MainActivity.this, true);
+            handler.postDelayed(this, APO_RENEW_MS);
+        }
+    };
 
     /** The band on top while saves run in the background, e.g. "Saving 2 layers  35%  (1 more waiting)". */
     private String saveStatus() {

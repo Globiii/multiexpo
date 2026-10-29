@@ -151,6 +151,7 @@ public final class Logger {
 
         public void uncaughtException(Thread thread, Throwable t) {
             e("CRASH in thread " + thread.getName(), t);
+            try { AutoPowerOff.restoreAfterCrash(); } catch (Throwable ignored) {}
             flushQueue();
             if (previous != null)
                 previous.uncaughtException(thread, t);

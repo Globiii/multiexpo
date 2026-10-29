@@ -1,5 +1,11 @@
 # MultiExpo changelog
 
+## 0.5.2 – milestone 5: the camera stays on while saving
+- User: the camera switched itself off mid-save (auto power-off; the save then restarts from the beginning).
+- While a save runs, auto power-off is held off with the camera framework's "apo" broadcast ("APO/NO", renewed every
+  minute; TimeLapse and Recipe Lab use the same) and the screen is kept on. Given back ("APO/NORMAL") when the saves
+  are done, when the app pauses, and in the crash handler. Not tried on the a6500 before.
+
 ## 0.5.1 – milestone 5: faster encoder, visible progress
 - 0.5.0 camera test: no full-resolution save finished. Each started (2 region decoders opened in ~4 s, native heap
   2 -> 11 MB), reached about 1 % in 3 s, and the user left; it restarted from the beginning at every start. The small
