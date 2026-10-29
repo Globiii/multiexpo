@@ -65,7 +65,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "Fn|Settings", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
-    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2;
+    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3;
     private static final String[] FINISH_OPTIONS = { "Save", "Keep shooting", "Discard" };
     private static final int SAVED_MESSAGE_MS = 8000;
     /** The auto power-off hold is renewed this often while saving (Recipe Lab: every minute). */
@@ -93,9 +93,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int blendMode;
     /** Undo is one step: after an undo, the next one needs a new layer first. */
     private boolean justUndone;
-    /** What is in front: live view (SHOOTING) or the picture screen as FINISH or VIEWER. */
+    /** What is in front: live view (SHOOTING), the picture screen as FINISH or VIEWER, or the mode chooser. */
     private int screen = SHOOTING;
     private PictureScreen picture;
+    private ModeChooser modes;
     private int finishChoice;
     /** The finish screen asks before Discard. */
     private boolean confirmDiscard;
@@ -186,6 +187,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         picture.setVisibility(View.GONE);
         root.addView(picture, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+        modes = new ModeChooser(this);
+        modes.setVisibility(View.GONE);
+        root.addView(modes, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
         viewerThread = new android.os.HandlerThread("MultiExpoViewer");
         viewerThread.start();
         viewerWorker = new Handler(viewerThread.getLooper());
@@ -214,6 +219,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         stacker.close();
         ghost.close();
         picture.close();
+        modes.close();
         viewerThread.quit();
         super.onDestroy();
     }
@@ -312,9 +318,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 return true;
             case ScalarInput.ISV_KEY_LEFT:
             case ScalarInput.ISV_KEY_RIGHT:
-                // The wheel's edge presses; turning the wheel stays an exposure dial.
+                // The wheel's edge presses open the mode chooser; turning the wheel stays an exposure dial.
                 if (event.getRepeatCount() == 0)
-                    stepBlendMode(scanCode == ScalarInput.ISV_KEY_RIGHT ? +1 : -1);
+                    openModes();
                 return true;
             case ScalarInput.ISV_KEY_DELETE:
                 if (event.getRepeatCount() == 0)
@@ -569,6 +575,14 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         return Stack.folderFor(layers).equals("MIXED") ? "mixed modes" : Blend.NAMES[layers[0].mode];
     }
 
+    /** Left/right: the blend mode chooser, on the current mode; further presses change it. */
+    private void openModes() {
+        settings.setVisibility(View.GONE);
+        modes.open(blendMode);
+        screen = MODES;
+        modes.setVisibility(View.VISIBLE);
+    }
+
     /** Fn, Saved stacks: the composites on the card, newest first. */
     private void openViewer() {
         settings.setVisibility(View.GONE);
@@ -619,6 +633,12 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private void closeScreen() {
         if (screen == SHOOTING)
             return;
+        if (screen == MODES) {
+            screen = SHOOTING;
+            modes.setVisibility(View.GONE);
+            modes.release();
+            return;
+        }
         screen = SHOOTING;
         viewerLoad++;  // a picture still loading is dropped
         picture.setVisibility(View.GONE);
@@ -639,6 +659,23 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             case ScalarInput.ISV_DIAL_KURU_CLOCKWISE:
                 dir = +1;
                 break;
+        }
+        if (screen == MODES) {
+            if (dir != 0) {
+                stepBlendMode(dir);
+                modes.setMode(blendMode);
+                return true;
+            }
+            if (scanCode == ScalarInput.ISV_KEY_ENTER || scanCode == ScalarInput.ISV_KEY_FN) {
+                closeScreen();
+                return true;
+            }
+            if (scanCode == ScalarInput.ISV_KEY_S1_1 || scanCode == ScalarInput.ISV_KEY_S1_2
+                    || scanCode == ScalarInput.ISV_KEY_S2) {
+                closeScreen();
+                return false;  // focus or shoot with the mode just chosen
+            }
+            return true;
         }
         if (screen == VIEWER) {
             if (dir != 0 && viewerFiles.size() > 1) {

@@ -1,5 +1,13 @@
 # MultiExpo changelog
 
+## 0.6.2 – blend mode chooser with example pictures
+- Left/right open the blend mode chooser (`ModeChooser`) on the current mode; left/right or the wheel change it,
+  OK/Fn/MENU close it, half press or shutter close it and shoot. It shows two example layers, the chosen mode's result
+  and what the mode does, looks like and is for.
+- Examples: two CC0 photos from Wikimedia Commons (Toronto skyline at night, A. Gosine; sunset silhouette, E. Kirby;
+  THIRD_PARTY_NOTICES.md), blended at 1200x800 on the PC with the same maths as `Blend`, shipped as 100 KB of JPEGs
+  in res/drawable-nodpi.
+
 ## 0.6.1 – milestone 6: button legends, no layer review
 - User, on 0.6.0: the review after each layer takes long and then the ghost too; not needed, the ghost shows the
   stack. Removed (a plan item dropped by the user); the ghost appears as soon as it is ready.
