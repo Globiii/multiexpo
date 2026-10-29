@@ -24,9 +24,8 @@ the Darken one through the desktop harness `tools/blend.sh`), then scaled down.
 
 ## App icon
 
-`res/drawable-*/ic_launcher.png` (and the 512 px master `tools/icon-512.png`): a head-and-shoulders profile drawn for
-MultiExpo, filled with a crop of *Pink cherry blossom on blue (Unsplash).jpg*, Karolien Brughmans (via Unsplash /
-Wikimedia Commons), **CC0 1.0**. https://commons.wikimedia.org/wiki/File:Pink_cherry_blossom_on_blue_(Unsplash).jpg
+`res/drawable-*/ic_launcher.png` (512 px master: `tools/icon-512.png`) is drawn for MultiExpo: two overlapping
+profiles in flat colours, no third-party material.
 
 ## Code
 

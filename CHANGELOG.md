@@ -1,5 +1,10 @@
 # MultiExpo changelog
 
+## 0.7.3 – simpler icon
+- User: simpler, in the flat style of AnalogSim's icon, and recognisably "multiple exposure". Two profiles offset in
+  teal and amber, their overlap light cream (light adding up), on a dark rounded square; readable at 48 px. No photo
+  any more (the 0.7.2 blossom credit is gone from THIRD_PARTY_NOTICES.md).
+
 ## 0.7.2 – new app icon
 - A double-exposure icon in the style the user showed: a head-and-shoulders profile (drawn for the app) filled with
   pink cherry blossoms against blue sky (CC0 photo, THIRD_PARTY_NOTICES.md) on a white print. Replaces the film-frame
