@@ -11,8 +11,11 @@ package com.multiexpo;
  * Modes, for layer n (1-based; the first layer is just copied in, whatever its mode):
  *  - FILM: adds the light;
  *  - AVERAGE: C = C * (n-1)/n + S/n, so every layer has an equal share and brightness stays steady;
- *  - LIGHTEN / DARKEN: the brighter / darker pixel, whole, by its linear luminance. Per channel (0.4.x) mixed the
- *    channels of different shots into colours neither had (blue + orange gave magenta), camera test 2026-10-29.
+ *  - LIGHTEN / DARKEN: the brighter / darker pixel, whole, by its linear luminance, with a soft transition: a pixel
+ *    a stop or more brighter (darker) wins (94 % at 1 stop, over 99 % at 2), equally bright ones are mixed half and
+ *    half. Per channel (0.4.x) mixed the channels of different shots into colours neither had (blue + orange gave
+ *    magenta); a hard whole-pixel choice (0.4.4-0.6.2) flipped between the shots along a hard edge wherever both were
+ *    about as bright (a "dome" in the sky of the chooser's example). The result is always a mix of the two pixels.
  * No android.* imports: tested by tools/test.sh.
  */
 public final class Blend {
@@ -37,6 +40,20 @@ public final class Blend {
     }
 
     private static byte[] clipped, shouldered;
+
+    /** log2 of a luminance (0..65535, ONE = 4096) in 1/64 stop. */
+    private static final short[] LOG2 = new short[65536];
+    /** Weight (0..256) of the new pixel by how many 1/64 stops it wins by, index d + SOFT_RANGE. */
+    private static final int SOFT_RANGE = 8 * 64;
+    private static final int[] SOFT = new int[2 * SOFT_RANGE + 1];
+    /** Width of the soft transition in stops: 1/(1 + 2^(-4 d / width)). */
+    static final double SOFT_STOPS = 1.0;
+    static {
+        for (int v = 0; v < 65536; v++)
+            LOG2[v] = (short) Math.round(64 * Math.log(Math.max(v, 0.5)) / Math.log(2));
+        for (int d = -SOFT_RANGE; d <= SOFT_RANGE; d++)
+            SOFT[d + SOFT_RANGE] = (int) Math.round(256 / (1 + Math.pow(2, -4 * (d / 64.0) / SOFT_STOPS)));
+    }
 
     /** Linear composite value -> 8-bit sRGB (as a byte; read with & 0xFF). Built on first use (64 KB each). */
     public static synchronized byte[] output(boolean shoulder) {
@@ -112,18 +129,21 @@ public final class Blend {
             }
             case LIGHTEN:
             case DARKEN: {
-                boolean lighten = mode == LIGHTEN;
+                int sign = mode == LIGHTEN ? 1 : -1;
+                short[] log2 = LOG2;
+                int[] soft = SOFT;
                 for (int i = 0, j = 0; i < count; i++, j += 3) {
                     int p = argb[i];
                     int r = lin[(p >> 16) & 0xFF], g = lin[(p >> 8) & 0xFF], b = lin[p & 0xFF];
-                    // Rec. 709 luminance weights in 1/256: 0.2126, 0.7152, 0.0722
-                    int ys = 54 * r + 183 * g + 19 * b;
-                    int yc = 54 * comp[j] + 183 * comp[j + 1] + 19 * comp[j + 2];
-                    if (lighten ? ys > yc : ys < yc) {
-                        comp[j] = (char) r;
-                        comp[j + 1] = (char) g;
-                        comp[j + 2] = (char) b;
-                    }
+                    int cr = comp[j], cg = comp[j + 1], cb = comp[j + 2];
+                    // Rec. 709 luminance (weights in 1/256: 0.2126, 0.7152, 0.0722), compared in stops
+                    int ys = (54 * r + 183 * g + 19 * b) >> 8;
+                    int yc = (54 * cr + 183 * cg + 19 * cb) >> 8;
+                    int d = sign * (log2[ys] - log2[yc]);
+                    int w = soft[d < -SOFT_RANGE ? 0 : d > SOFT_RANGE ? 2 * SOFT_RANGE : d + SOFT_RANGE];
+                    comp[j] = (char) (cr + (((r - cr) * w) >> 8));
+                    comp[j + 1] = (char) (cg + (((g - cg) * w) >> 8));
+                    comp[j + 2] = (char) (cb + (((b - cb) * w) >> 8));
                 }
                 break;
             }

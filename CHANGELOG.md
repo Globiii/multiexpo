@@ -1,5 +1,14 @@
 # MultiExpo changelog
 
+## 0.6.3 – soft Lighten and Darken
+- User, on the chooser's examples: Lighten and Darken look rough, a hard "dome" in the sky. Where both shots are
+  about as bright, the whole-pixel choice flipped between them along a hard edge.
+- Now a soft choice by luminance: weight 1/(1 + 2^(-4d)) for d stops brighter (darker): 94 % at 1 stop, > 99 % at 2,
+  half and half when equal. Compared on the PC at 1/4, 1/2 and 1 stop: 1 stop removes the dome, silhouettes and
+  lights stay crisp. Integer only (log2 and weight tables). Still whole-pixel mixes: a test over 2000 random pairs
+  checks every channel stays between the two inputs (no new colours, unlike 0.4.x per channel).
+- Example pictures for Lighten and Darken regenerated with the same integer maths.
+
 ## 0.6.2 – blend mode chooser with example pictures
 - Left/right open the blend mode chooser (`ModeChooser`) on the current mode; left/right or the wheel change it,
   OK/Fn/MENU close it, half press or shutter close it and shoot. It shows two example layers, the chosen mode's result

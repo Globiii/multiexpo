@@ -57,19 +57,48 @@ public class BlendTest {
         Blend.apply(Blend.AVERAGE, 40000, new int[] { grey(255) }, 1, comp);
         check(comp[0] > 65000, "average at layer 40000 does not overflow: " + (int) comp[0]);
 
-        // Lighten / Darken take whole pixels by luminance: never a colour that was in neither shot
+        // Lighten / Darken: whole pixels by luminance, softly. A clearly brighter (darker) pixel wins almost fully;
+        // equally bright ones mix half and half; the result is always between the two pixels (no new colours).
         char[] c2 = new char[3];
         Blend.apply(Blend.LIGHTEN, 1, new int[] { 0xFFFF0000 }, 1, c2);   // red, luminance 0.21
-        Blend.apply(Blend.LIGHTEN, 2, new int[] { 0xFF0000FF }, 1, c2);   // blue, 0.07: darker, not taken
-        check(c2[0] == Blend.ONE && c2[1] == 0 && c2[2] == 0, "lighten keeps the whole brighter pixel (red), no magenta");
-        Blend.apply(Blend.LIGHTEN, 3, new int[] { 0xFF00FF00 }, 1, c2);   // green, 0.72: brighter, taken whole
-        check(c2[0] == 0 && c2[1] == Blend.ONE && c2[2] == 0, "lighten takes the brighter pixel whole (green)");
-        Blend.apply(Blend.DARKEN, 4, new int[] { 0xFF2060E0 }, 1, c2);    // a blue darker than green: taken whole
-        check(c2[0] == lin[0x20] && c2[1] == lin[0x60] && c2[2] == lin[0xE0], "darken takes the darker pixel whole");
-        Blend.apply(Blend.DARKEN, 5, new int[] { 0xFFFFA040 }, 1, c2);    // orange, brighter: kept out
-        check(c2[0] == lin[0x20] && c2[1] == lin[0x60] && c2[2] == lin[0xE0], "darken keeps the darker pixel");
-        check(stack(Blend.DARKEN, 200, 50, 120) == lin[50], "darken keeps the darkest");
-        check(stack(Blend.LIGHTEN, 50, 200, 120) == lin[200], "lighten keeps the brightest");
+        Blend.apply(Blend.LIGHTEN, 2, new int[] { 0xFF0000FF }, 1, c2);   // blue, 0.07: 1.6 stops darker
+        check(c2[0] > Blend.ONE * 97 / 100 && c2[2] < Blend.ONE * 3 / 100,
+                "lighten: red (1.6 stops brighter) stays, no magenta: " + (int) c2[0] + "," + (int) c2[2]);
+        char[] g2 = new char[3];
+        Blend.apply(Blend.LIGHTEN, 1, new int[] { 0xFF202020 }, 1, g2);   // dark grey
+        Blend.apply(Blend.LIGHTEN, 2, new int[] { 0xFFFFFFFF }, 1, g2);   // white: many stops brighter
+        check(g2[0] >= Blend.ONE - 2, "lighten: a light on dark wins fully: " + (int) g2[0]);
+        char[] e2 = new char[3];
+        Blend.apply(Blend.DARKEN, 1, new int[] { 0xFF808080 }, 1, e2);    // grey
+        Blend.apply(Blend.DARKEN, 2, new int[] { 0xFF808080 }, 1, e2);    // the same brightness
+        check(Math.abs(e2[0] - lin[0x80]) <= 1, "darken: equal pixels stay as they are");
+        // equal luminance, different colours: mixed half and half
+        int warm = 0xFFC08040, cool = 0xFF4080C0;   // different hues; find a pair of equal luminance
+        char[] m2 = new char[3];
+        int[] lw = { lin[0xC0], lin[0x80], lin[0x40] }, lc = { lin[0x40], lin[0x80], lin[0xC0] };
+        int yw = 54 * lw[0] + 183 * lw[1] + 19 * lw[2], yc = 54 * lc[0] + 183 * lc[1] + 19 * lc[2];
+        Blend.apply(Blend.DARKEN, 1, new int[] { warm }, 1, m2);
+        Blend.apply(Blend.DARKEN, 2, new int[] { cool }, 1, m2);
+        double ratio = Math.log((double) yw / yc) / Math.log(2);  // stops the cool one is darker by
+        check(m2[2] > lw[2] && m2[2] < lc[2], "darken: a mix of the two pixels, not one of them: " + (int) m2[2]
+                + " between " + lw[2] + " and " + lc[2] + " (" + Math.round(ratio * 100) / 100.0 + " stops apart)");
+        // never outside the two inputs, any pair
+        boolean inside = true;
+        java.util.Random rnd = new java.util.Random(1);
+        for (int k = 0; k < 2000; k++) {
+            int p1 = 0xFF000000 | rnd.nextInt(1 << 24), p2 = 0xFF000000 | rnd.nextInt(1 << 24);
+            char[] x = new char[3];
+            int mode = k % 2 == 0 ? Blend.LIGHTEN : Blend.DARKEN;
+            Blend.apply(mode, 1, new int[] { p1 }, 1, x);
+            Blend.apply(mode, 2, new int[] { p2 }, 1, x);
+            for (int ch = 0; ch < 3; ch++) {
+                int a = lin[(p1 >> (16 - 8 * ch)) & 0xFF], b = lin[(p2 >> (16 - 8 * ch)) & 0xFF];
+                inside &= x[ch] >= Math.min(a, b) - 1 && x[ch] <= Math.max(a, b) + 1;
+            }
+        }
+        check(inside, "lighten/darken: every channel between the two pixels (no new colours)");
+        check(Math.abs(stack(Blend.DARKEN, 200, 50, 120) - lin[50]) <= lin[50] / 50, "darken keeps the darkest");
+        check(Math.abs(stack(Blend.LIGHTEN, 50, 200, 120) - lin[200]) <= lin[200] / 50, "lighten keeps the brightest");
 
         // the first layer is copied whatever the mode
         check(stack(Blend.DARKEN, 200) == lin[200] && stack(Blend.AVERAGE, 200) == lin[200], "first layer copied");
