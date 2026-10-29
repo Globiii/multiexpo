@@ -1,5 +1,16 @@
 # MultiExpo changelog
 
+## Lighten/Darken rework (LIGHTEN-DARKEN.md), step 1: desktop test harness
+- `tools/blend.sh MODE OUT a.jpg b.jpg [...]` runs the app's own blend, output and JPEG code (the sources listed in
+  `tools/pure-sources.txt`, also used by `tools/test.sh`) on the PC, as the app's save does: 32-row strips, each layer
+  in turn through `Blend.apply`, `JpegWriter` at quality 92 with the first shot's EXIF. Writes result.jpg (and
+  result.png with --png) and, for Lighten/Darken, mask_L2.png ... (the new shot's weight per pixel).
+- `--method old` is the app's current Lighten/Darken (0.6.3, soft per pixel); `--method new` (the soft luminance mask)
+  follows in step 2. `MaskConfig` holds the spec's parameters and defaults; the harness sets them as name=value.
+- `Blend.apply` got an optional weights output for the debug mask (null in the app).
+- Check: harness output on the CC0 example pair equals an independent Python implementation (Lighten 0 of 1.09 M
+  pixels differ, Darken 1; masks identical). The app itself is unchanged.
+
 ## 0.7.0 – automatic exposure in Film
 - Fn: "Film layers" 2 / 3 / 4 / Off (default 2; the user shoots 2-4 layers, mostly 2). With Film chosen, the camera's
   exposure compensation is the user's own value minus log2(layers) (-1, -1.7, -2 EV), for every Film layer including

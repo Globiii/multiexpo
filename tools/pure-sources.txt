@@ -1,0 +1,11 @@
+# Sources without android.* imports: compiled for the unit tests (tools/test.sh) and for the desktop blend harness
+# (tools/blend.sh), so the PC runs exactly the app's code. One path per line.
+src/com/multiexpo/Exposure.java
+src/com/multiexpo/CardNames.java
+src/com/multiexpo/MpfPreview.java
+src/com/multiexpo/GhostDither.java
+src/com/multiexpo/Blend.java
+src/com/multiexpo/MaskConfig.java
+src/com/multiexpo/JpegWriter.java
+src/com/multiexpo/Exif.java
+src/com/multiexpo/ThumbMaker.java

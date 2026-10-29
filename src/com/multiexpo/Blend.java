@@ -93,6 +93,14 @@ public final class Blend {
      * @param n this layer's number, 1-based
      */
     public static void apply(int mode, int n, int[] argb, int count, char[] comp) {
+        apply(mode, n, argb, count, comp, null);
+    }
+
+    /**
+     * @param weights null, or for Lighten/Darken receives each pixel's weight of the new shot (0..256): the debug mask
+     *                of the desktop harness (tools/blend.sh). Other modes leave it alone.
+     */
+    public static void apply(int mode, int n, int[] argb, int count, char[] comp, int[] weights) {
         int[] lin = TO_LINEAR;
         if (n <= 1) {
             for (int i = 0, j = 0; i < count; i++, j += 3) {
@@ -141,6 +149,8 @@ public final class Blend {
                     int yc = (54 * cr + 183 * cg + 19 * cb) >> 8;
                     int d = sign * (log2[ys] - log2[yc]);
                     int w = soft[d < -SOFT_RANGE ? 0 : d > SOFT_RANGE ? 2 * SOFT_RANGE : d + SOFT_RANGE];
+                    if (weights != null)
+                        weights[i] = w;
                     comp[j] = (char) (cr + (((r - cr) * w) >> 8));
                     comp[j + 1] = (char) (cg + (((g - cg) * w) >> 8));
                     comp[j + 2] = (char) (cb + (((b - cb) * w) >> 8));
