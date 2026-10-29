@@ -1,0 +1,48 @@
+# MultiExpo changelog
+
+## 0.4.0 – milestone 4 (low-resolution blending)
+- 0.3.3 camera test: "straight" ghost (colour not premultiplied) looked best; kept as the only style. Ghost timing:
+  file 1.2-1.3 s after the shutter, preview decode 0.6-0.7 s, preparation 0.7 s.
+- Stack of unlimited layers, each with its blend mode (Film, Average, Lighten, Darken; left/right), in linear light
+  (`Blend`): 16-bit composite with 4 stops of headroom, film shoulder at output only if a Film layer (after the
+  first) is in the stack. Lighten/Darken per channel.
+- `Stacker`: ghost thread blends the 808x540 preview into an in-memory composite (the ghost); composite thread blends
+  the 1616x1080 preview in 64-row strips (BitmapRegionDecoder) into 16-bit working files on the card
+  (MULTIEXP/WORK/C0..C2.RAW, three rotating slots).
+- `Stack`: layers with ids, saved atomically after every change (stack.json); Undo (Trash, one step), resume after
+  MENU/crash/power-off, all through one id-prefix rule.
+- Centre twice: saves the composite as MULTIEXP/MEXnnnnn.JPG (Bitmap.compress, 1616x1080) and starts a new stack.
+- MENU waits up to 4 s for files of shots just taken.
+
+## 0.3.3 – milestone 3: ghost preparation off the main thread, rendering styles to compare
+- 0.3.2 log: shutter -> file 1.2-1.3 s (camera), preview decode 0.5-0.7 s, preparation 0.7-1.1 s on the main
+  thread. User: still ~2 s and the ghost does not look great (left/right comparison not tried).
+- Preparation on its own worker; dither via lookup tables, no divisions in the pixel loop. The plain ghost shows as
+  soon as the preview is decoded; the prepared one replaces it.
+- Left/right cycle four styles: ordered and diffused (premultiplied), straight (colour not multiplied by alpha: all
+  16 levels at any opacity, right only if the display hardware applies alpha itself), plain (0.3.1 look).
+
+## 0.3.2 – milestone 3: faster, cleaner ghost
+- 0.3.1 camera test: ghost lines up exactly on the panel (750x500 -> [67,0]-[787,480] in 853x480), but it took
+  4-4.5 s to decode (1/8 of the 24 MP JPEG) plus ~1.2 s for the camera to write the file, and looked posterized.
+- Speed: the ghost comes from the 1616x1080 preview the a6500 embeds in every JPEG (MPF "Large Thumbnail", ~430 KB,
+  same framing; `MpfPreview`), decoded at 1/2 = 808x540.
+- Quality: the frame buffer must stay 16-bit with live view (0.3.0), so the ghost is prepared for it
+  (`GhostDither`): scaled to its exact device pixels, opacity premultiplied, 4x4 ordered dither to the 16 levels,
+  written raw and drawn 1:1. Left/right switch to plain rounding for comparison (test only).
+
+## 0.3.1 – milestone 3 (ghost overlay)
+- 0.3.0 switched the frame buffer to 32-bit (`Gpelibrary.changeFrameBufferPixel(ABGR8888)`) on the shooting screen
+  and back to RGBA4444 in onPause. Camera test 2026-10-29: live view never appeared on screen (log said started),
+  and the camera rebooted after the app exited (log time jumped back to ~94 s). Same symptoms as AnalogSim 0.2.4.
+  The switch was safe on AnalogSim's screens without live view; with live view it is not. Removed; the ghost
+  draws at 16 bits.
+
+## 0.3.0 – milestone 3 (ghost overlay)
+- Ghost: 1/8 decode of the last shot, fitted and centred over live view; up/down opacity 25/50/75 %, Fn on/off.
+
+## 0.2.0 – milestone 2 (shoot and find the file) – camera-tested 2026-10-29
+- 6 shots (3 normal, 3 at 0.5–0.7 s) linked to DSC07284–07289 in order; MENU exits cleanly.
+
+## 0.1.0 – milestone 1 (clean project) – camera-tested 2026-10-29
+- Own package `com.multiexpo`; live view, info line, dials, MENU exit. Installs next to AnalogSim.
