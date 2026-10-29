@@ -61,7 +61,7 @@ public class SettingsView extends FilmView {
                 c.drawText(hints[i], left + 24, y + 46, hint);
             }
         }
-        Theme.legendAtBottom(c, 30, w - 30, vh - 60, "UP/DOWN|Choose", "LEFT/RIGHT|Change", "Fn|Close");
+        Theme.legendAtBottom(c, 30, w - 30, vh - 60, "UD|Choose", "LR|Change", "Fn|Close");
     }
 
     /** A small filled triangle pointing left (dir -1) or right (+1), drawn: no font glyphs needed. */

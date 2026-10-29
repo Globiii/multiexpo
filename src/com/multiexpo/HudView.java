@@ -19,6 +19,8 @@ public class HudView extends FilmView {
     private final RectF r = new RectF();
 
     private String mode = "", shutter = "", aperture = "", iso = "", status = "", note = "";
+    /** Button legend items ("KEY|What it does"), drawn in a band above the info strip; null for none. */
+    private String[] legend;
     /** Progress bar under the note, 0..100; -1 for none. */
     private int percent = -1;
     private final Paint bar = new Paint();
@@ -33,6 +35,13 @@ public class HudView extends FilmView {
         box.setColor(Theme.AMBER);
         bar.setColor(Theme.AMBER);
         barBack.setColor(Theme.SCRIM);
+    }
+
+    public void setLegend(String[] items) {
+        if (items != legend) {
+            legend = items;
+            invalidate();
+        }
     }
 
     /** Top of the screen: what is being saved, with a progress bar (percent -1: none). note "" hides both. */
@@ -58,6 +67,12 @@ public class HudView extends FilmView {
     protected void drawFilm(Canvas c) {
         int w = vw, h = vh;
         float top = h - 46;
+        if (legend != null) {
+            // the button legend in its own band right above the info strip, as AnalogSim draws them
+            int lines = Theme.legend(null, 14, w - 14, 0, legend);
+            c.drawRect(0, top - lines * Theme.LEGEND_LINE - 10, w, top, strip);
+            Theme.legendAtBottom(c, 14, w - 14, top - 10, legend);
+        }
         c.drawRect(0, top, w, h, strip);
         c.drawRect(0, top, w, top + 2, line);
 

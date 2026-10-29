@@ -1,5 +1,12 @@
 # MultiExpo changelog
 
+## 0.6.1 – milestone 6: button legends, no layer review
+- User, on 0.6.0: the review after each layer takes long and then the ghost too; not needed, the ghost shows the
+  stack. Removed (a plan item dropped by the user); the ghost appears as soon as it is ready.
+- User: which button does what? Button legends as in AnalogSim (Theme.legend: amber key chips, drawn arrows for
+  left/right and up/down) on every screen: the shooting screen in a band above the info line, the finish screen, the
+  viewer, the settings. Fn panel: "Button help" on/off replaces "Review".
+
 ## 0.6.0 – milestone 6 (polish)
 - Finish screen (centre): the composite with Save / Keep shooting / Discard (wheel or left/right, centre confirms,
   MENU back); Discard asks once more with Cancel preselected. Replaces "centre twice" and "centre, Trash twice";
