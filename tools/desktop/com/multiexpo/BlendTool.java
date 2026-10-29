@@ -56,8 +56,16 @@ public final class BlendTool {
             else
                 inputs.add(new File(a));
         }
-        if (inputs.size() < 2)
-            throw new IllegalArgumentException("give at least two JPEGs");
+        if (inputs.size() < 2) {
+            System.err.println("Give at least two JPEGs.");
+            usage();
+            System.exit(2);
+        }
+        for (File f : inputs)
+            if (!f.isFile()) {
+                System.err.println("No such file: " + f.getAbsolutePath());
+                System.exit(2);
+            }
         if (!method.equals("old") && !method.equals("new"))
             throw new IllegalArgumentException("--method old or new");
         boolean masked = mode == Blend.LIGHTEN || mode == Blend.DARKEN;
