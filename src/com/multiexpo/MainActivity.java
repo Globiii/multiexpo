@@ -282,7 +282,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void shutterPressed() {
         if (stack.saveRequested()) {
-            showMessage("Saving the stack...");
+            showSaving();
             return;
         }
         if (stack.size() == 0 && awaitingFile.isEmpty()) {
@@ -363,8 +363,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             showMessage("Undo is one step. Take a new layer first.");
             return;
         }
-        if (stack.saveRequested())
+        if (stack.saveRequested()) {
+            showSaving();
             return;
+        }
         try {
             Stack.Layer l = stack.removeLast();
             justUndone = true;
@@ -381,8 +383,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     /** Centre: finish the stack. Milestone 4: pressed twice, saves the low-resolution composite and starts anew. */
     private void finishPressed() {
-        if (stack.saveRequested())
+        if (stack.saveRequested()) {
+            showSaving();
             return;
+        }
         if (stack.size() == 0) {
             showMessage("No layers yet.");
             return;
@@ -403,8 +407,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         Logger.i("save requested: " + stack.describe());
         stack.requestSave();
         stacker.sync();
-        showMessage("Saving the stack...");
+        showSaving();
         updateInfo();
+    }
+
+    /** While a save waits for the last layers to be blended, keys say so instead of doing nothing (0.4.0). */
+    private void showSaving() {
+        int pending = stack.pending();
+        showMessage(pending == 0 ? "Saving the stack..." : "Saving once " + pending
+                + (pending == 1 ? " more layer is" : " more layers are") + " blended...");
     }
 
     private final Runnable endConfirm = new Runnable() {

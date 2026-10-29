@@ -1,0 +1,91 @@
+package com.multiexpo;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
+
+/** Plain-Java checks for JpegWriter (run by tools/test.sh): encode, decode with the JDK's own decoder, compare. */
+public class JpegWriterTest {
+    private static int failures;
+
+    static void check(boolean ok, String what) {
+        if (!ok) {
+            failures++;
+            System.out.println("FAIL " + what);
+        }
+    }
+
+    /** A test picture: gradients in all three channels, a hard edge, and some noise. */
+    /** True: a smooth gradient instead of the harsh pattern. */
+    static boolean smooth;
+
+    static int pixel(int x, int y, int w, int h) {
+        int r = x * 255 / Math.max(1, w - 1);
+        int g = y * 255 / Math.max(1, h - 1);
+        if (smooth)
+            return 0xFF000000 | r << 16 | g << 8 | (r + g) / 2;
+        int b = (x / 7 + y / 5) % 2 == 0 ? 40 : 220;
+        if (x > w / 2 && y > h / 2)
+            b = (x * 31 + y * 17) & 0xFF;
+        return 0xFF000000 | r << 16 | g << 8 | b;
+    }
+
+    static double psnr(int w, int h, int stripRows, int quality) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        JpegWriter jw = new JpegWriter(bytes, w, h, quality);
+        int[] strip = new int[w * stripRows];
+        for (int y = 0; y < h; y += stripRows) {
+            int rows = Math.min(stripRows, h - y);
+            for (int r = 0; r < rows; r++)
+                for (int x = 0; x < w; x++)
+                    strip[r * w + x] = pixel(x, y + r, w, h);
+            jw.write(strip, 0, rows);
+        }
+        jw.finish();
+        BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes.toByteArray()));
+        if (img == null || img.getWidth() != w || img.getHeight() != h) {
+            check(false, w + "x" + h + ": decoded " + (img == null ? "null" : img.getWidth() + "x" + img.getHeight()));
+            return 0;
+        }
+        double se = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int a = pixel(x, y, w, h), b = img.getRGB(x, y);
+                for (int s = 0; s < 24; s += 8) {
+                    int d = ((a >> s) & 0xFF) - ((b >> s) & 0xFF);
+                    se += d * d;
+                }
+            }
+        double mse = se / (w * h * 3.0);
+        return 10 * Math.log10(255 * 255 / Math.max(mse, 1e-9));
+    }
+
+    public static void main(String[] args) throws Exception {
+        double p = psnr(1616, 1080, 64, 92);
+        System.out.println("  1616x1080 q92 in 64-row strips: PSNR " + Math.round(p * 10) / 10.0 + " dB");
+        // the JDK's encoder at 0.92 (4:2:0) reaches 19.9 dB on this harsh pattern; 4:4:4 here gives 33.4
+        check(p > 32, "1616x1080 quality 92 PSNR " + p);
+        smooth = true;
+        double ps = psnr(1616, 1080, 64, 92);
+        smooth = false;
+        System.out.println("  smooth gradient: PSNR " + Math.round(ps * 10) / 10.0 + " dB");
+        check(ps > 48, "smooth gradient PSNR " + ps + " (the JDK's encoder: 51.1)");
+        // sizes not a multiple of 8, odd strip heights, tiny images
+        for (int[] c : new int[][] { { 37, 29, 5 }, { 8, 8, 8 }, { 1, 1, 1 }, { 100, 17, 3 }, { 9, 65, 64 } }) {
+            double q = psnr(c[0], c[1], c[2], 92);
+            check(q > 28, c[0] + "x" + c[1] + " in " + c[2] + "-row strips: PSNR " + q);
+        }
+        check(psnr(64, 64, 8, 100) > psnr(64, 64, 8, 50), "higher quality, closer to the original");
+        try {
+            JpegWriter jw = new JpegWriter(new ByteArrayOutputStream(), 16, 16, 90);
+            jw.write(new int[16 * 8], 0, 8);
+            jw.finish();
+            check(false, "finish with missing rows must throw");
+        } catch (IllegalStateException expected) {
+        }
+        System.out.println(failures == 0 ? "JpegWriterTest OK" : failures + " failure(s)");
+        if (failures > 0)
+            System.exit(1);
+    }
+}

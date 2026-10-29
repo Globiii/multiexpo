@@ -7,6 +7,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 
 import java.io.BufferedInputStream;
@@ -17,6 +18,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 
 /**
  * Builds the stack's images on two worker threads, so live view and the keys never wait:
@@ -24,7 +26,8 @@ import java.io.OutputStream;
  *  - ghost thread: blends each layer's preview at 1/2 (808x540) into an in-memory linear composite and publishes it
  *    as the ghost; about a second per layer, so the ghost follows the shots closely;
  *  - composite thread: blends each layer's preview at full size (1616x1080, milestone 4's low-resolution composite)
- *    in strips of STRIP rows into the working files on the card (Stack), then saves the JPEG when asked.
+ *    in strips of STRIP rows into the working files on the card (Stack), then saves the JPEG when asked. It runs at
+ *    background priority: with both threads busy, the ghost took 4-6 s instead of about 3 (0.4.0 log).
  *
  * Both work from the Stack alone (sync()): whatever changed (new layers, Undo, resume after power-off), each compares
  * the layer ids it holds with the stack's and does what is needed. The main thread only changes the stack and calls
@@ -38,7 +41,7 @@ public final class Stacker {
         /** The working composite caught up or fell behind (for the info line). */
         void onProgress();
 
-        /** The stack was saved to file (or saving failed: file null) and a new, empty stack begins. */
+        /** The stack was saved to file and a new, empty stack begins. */
         void onSaved(File file);
 
         void onError(String message);
@@ -51,7 +54,8 @@ public final class Stacker {
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread ghostThread = new HandlerThread("MultiExpoGhostStack");
-    private final HandlerThread compThread = new HandlerThread("MultiExpoComposite");
+    private final HandlerThread compThread = new HandlerThread("MultiExpoComposite",
+            Process.THREAD_PRIORITY_BACKGROUND);
     private final Handler ghostWorker, compWorker;
     /** Held while the composite thread writes or commits a slot, and while the ghost reads slots to restore. */
     private final Object slotLock = new Object();
@@ -357,7 +361,10 @@ public final class Stacker {
         }
     }
 
-    /** Writes the current composite as a JPEG to MULTIEXP/ (Bitmap.compress, fine at this size), then clears. */
+    /**
+     * Writes the current composite as a JPEG to MULTIEXP/, strip by strip (JpegWriter: no full-size Bitmap; the 7 MB
+     * one Bitmap.compress needs did not fit the 24 MB heap, 0.4.0), then clears the stack.
+     */
     private void saveJpeg(Stack.Layer[] layers) throws IOException {
         long t0 = SystemClock.elapsedRealtime();
         int w = stack.width(), h = stack.height();
@@ -369,42 +376,37 @@ public final class Stacker {
             if (!f.exists())
                 file = f;
         }
-        Bitmap bm = null;
-        try {
-            synchronized (slotLock) {
-                bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                byte[] out8 = Blend.output(Stack.shoulder(layers, layers.length));
-                char[] comp = new char[w * STRIP * 3];
-                byte[] bytes = new byte[comp.length * 2];
-                int[] px = new int[w * STRIP];
-                InputStream in = new BufferedInputStream(new FileInputStream(stack.slotFile(stack.curSlot())), 1 << 16);
-                try {
-                    for (int y = 0; y < h; y += STRIP) {
-                        int rows = Math.min(STRIP, h - y);
-                        readStrip(in, bytes, comp, w * rows * 3);
-                        Blend.toArgb(comp, w * rows, out8, px);
-                        bm.setPixels(px, 0, w, 0, y, w, rows);
-                    }
-                } finally {
-                    in.close();
-                }
-            }
-            File tmp = new File(file.getPath() + ".TMP");
+        if (file == null)
+            throw new IOException("no free file name in " + dir);
+        File tmp = new File(file.getPath() + ".TMP");
+        synchronized (slotLock) {
+            byte[] out8 = Blend.output(Stack.shoulder(layers, layers.length));
+            char[] comp = new char[w * STRIP * 3];
+            byte[] bytes = new byte[comp.length * 2];
+            int[] px = new int[w * STRIP];
+            InputStream in = new BufferedInputStream(new FileInputStream(stack.slotFile(stack.curSlot())), 1 << 16);
             FileOutputStream fos = new FileOutputStream(tmp);
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                bm.compress(Bitmap.CompressFormat.JPEG, 95, out);
+                JpegWriter jpeg = new JpegWriter(out, w, h, 95);
+                for (int y = 0; y < h; y += STRIP) {
+                    if (closed)
+                        throw new IOException("closed while saving");
+                    int rows = Math.min(STRIP, h - y);
+                    readStrip(in, bytes, comp, w * rows * 3);
+                    Blend.toArgb(comp, w * rows, out8, px);
+                    jpeg.write(px, 0, rows);
+                }
+                jpeg.finish();
                 out.flush();
                 fos.getFD().sync();
             } finally {
                 fos.close();
+                in.close();
             }
-            if (!tmp.renameTo(file))
-                throw new IOException("rename " + tmp + " failed");
-        } finally {
-            if (bm != null)
-                bm.recycle();
         }
+        if (!tmp.renameTo(file))
+            throw new IOException("rename " + tmp + " failed");
         StringBuilder modes = new StringBuilder();
         for (Stack.Layer l : layers)
             modes.append(' ').append(Blend.NAMES[l.mode]);
@@ -433,16 +435,11 @@ public final class Stacker {
                 throw new IOException("working composite ends early");
             off += r;
         }
-        for (int i = 0, j = 0; i < count; i++, j += 2)
-            comp[i] = (char) ((bytes[j] & 0xFF) << 8 | (bytes[j + 1] & 0xFF));
+        ByteBuffer.wrap(bytes, 0, len).asCharBuffer().get(comp, 0, count);  // big-endian, in one native copy
     }
 
     private static void writeStrip(OutputStream out, byte[] bytes, char[] comp, int count) throws IOException {
-        for (int i = 0, j = 0; i < count; i++, j += 2) {
-            char c = comp[i];
-            bytes[j] = (byte) (c >> 8);
-            bytes[j + 1] = (byte) c;
-        }
+        ByteBuffer.wrap(bytes, 0, count * 2).asCharBuffer().put(comp, 0, count);
         out.write(bytes, 0, count * 2);
     }
 

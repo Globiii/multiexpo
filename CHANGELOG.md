@@ -1,5 +1,15 @@
 # MultiExpo changelog
 
+## 0.4.1 – milestone 4: save without a full-size Bitmap
+- 0.4.0 camera test: stacking, ghost, Undo worked; saving failed with OutOfMemoryError creating the 1616x1080 Bitmap
+  for Bitmap.compress. The app's heap is 24 MB (log), and the ghost already holds ~10 MB.
+- `JpegWriter`: baseline JPEG encoder (4:4:4, Annex K tables, AAN DCT) fed in strips; the save never holds more than
+  one strip. Matches the JDK's encoder on smooth gradients (51.0 vs 51.1 dB).
+- 0.4.0 log: composite 5-12 s per layer (card ~3 s of it, including a per-byte conversion loop); the ghost slowed to
+  4-6 s while both threads ran. Byte/char conversion is now one bulk copy; the composite thread runs at background
+  priority.
+- Keys pressed while a save waits for the last layers to be blended now say so (they were silently ignored).
+
 ## 0.4.0 – milestone 4 (low-resolution blending)
 - 0.3.3 camera test: "straight" ghost (colour not premultiplied) looked best; kept as the only style. Ghost timing:
   file 1.2-1.3 s after the shutter, preview decode 0.6-0.7 s, preparation 0.7 s.
