@@ -1,5 +1,9 @@
 # MultiExpo changelog
 
+## 0.4.2 – milestone 4: 8.3 name for the save's temporary file
+- 0.4.1 camera test: the 9-layer stack resumed (ghost restored from the card in 3 s), layer 10 added, but every save
+  failed: `MEX00001.JPG.TMP: open failed: ENOENT`. Card names must be 8.3 (LEARNINGS.md); now `MEX00001.TMP`.
+
 ## 0.4.1 – milestone 4: save without a full-size Bitmap
 - 0.4.0 camera test: stacking, ghost, Undo worked; saving failed with OutOfMemoryError creating the 1616x1080 Bitmap
   for Bitmap.compress. The app's heap is 24 MB (log), and the ghost already holds ~10 MB.

@@ -378,7 +378,8 @@ public final class Stacker {
         }
         if (file == null)
             throw new IOException("no free file name in " + dir);
-        File tmp = new File(file.getPath() + ".TMP");
+        // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
+        File tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
         synchronized (slotLock) {
             byte[] out8 = Blend.output(Stack.shoulder(layers, layers.length));
             char[] comp = new char[w * STRIP * 3];
