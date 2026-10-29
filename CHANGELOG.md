@@ -1,5 +1,11 @@
 # MultiExpo changelog
 
+## 0.7.1 – Darken has its own example pair
+- User, on the harness: with the night city, Darken removes the sunset sky completely. Correct (the city is darker
+  everywhere in the sky), but a poor example for Darken, which replaces bright areas.
+- The chooser shows Darken with two more CC0 photos (a field under a bright sky, autumn leaves; THIRD_PARTY_NOTICES.md):
+  the leaves fill the sky, the dark ground and the small figure stay. Result made with tools/blend.sh (the app's code).
+
 ## Lighten/Darken rework (LIGHTEN-DARKEN.md), step 1: desktop test harness
 - `tools/blend.sh MODE OUT a.jpg b.jpg [...]` runs the app's own blend, output and JPEG code (the sources listed in
   `tools/pure-sources.txt`, also used by `tools/test.sh`) on the PC, as the app's save does: 32-row strips, each layer

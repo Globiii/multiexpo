@@ -10,9 +10,17 @@ under **CC0 1.0** (no attribution required; credited here anyway):
 - *Sunset silhouette of man (Unsplash).jpg*, Evan Kirby (via Unsplash / Wikimedia Commons), CC0 1.0.
   https://commons.wikimedia.org/wiki/File:Sunset_silhouette_of_man_(Unsplash).jpg
 
-`mode_layer1.jpg` and `mode_layer2.jpg` are the two photos scaled down; `mode_film.jpg`, `mode_average.jpg`,
-`mode_lighten.jpg` and `mode_darken.jpg` are the two blended at 1200x800 with MultiExpo's own blend maths (`Blend`),
-then scaled down.
+For Darken (`mode_darken_layer1.jpg`, `mode_darken_layer2.jpg`, `mode_darken.jpg`), two more, also **CC0 1.0**:
+
+- *Horizon person silhouette (Unsplash).jpg*, Chris Roe (via Unsplash / Wikimedia Commons), CC0 1.0.
+  https://commons.wikimedia.org/wiki/File:Horizon_person_silhouette_(Unsplash).jpg
+- *Diverse autumn leaves (Unsplash).jpg*, kazuend (via Unsplash / Wikimedia Commons), CC0 1.0.
+  https://commons.wikimedia.org/wiki/File:Diverse_autumn_leaves_(Unsplash).jpg
+
+All were cropped to 3:2 and scaled to 1200x800 before blending. `mode_layer1.jpg` and `mode_layer2.jpg` are the first
+two photos scaled down; `mode_film.jpg`, `mode_average.jpg`,
+`mode_lighten.jpg` and `mode_darken.jpg` are the pairs blended at 1200x800 with MultiExpo's own blend code (`Blend`,
+the Darken one through the desktop harness `tools/blend.sh`), then scaled down.
 
 ## Code
 

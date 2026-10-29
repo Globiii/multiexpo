@@ -11,13 +11,19 @@ import android.widget.FrameLayout;
 
 /**
  * The blend mode chooser (left/right on the shooting screen): two example layers, what the chosen mode makes of them,
- * and what the mode does. The examples are two CC0 photos from Wikimedia Commons (THIRD_PARTY_NOTICES.md), blended on
- * the PC with the same maths as Blend (res/drawable-nodpi/mode_*.jpg). Each picture is a GhostView at full opacity, so
+ * and what the mode does. The examples are CC0 photos from Wikimedia Commons (THIRD_PARTY_NOTICES.md), blended on the
+ * PC with the app's own code (tools/blend.sh) into res/drawable-nodpi/mode_*.jpg: a night city and a sunset silhouette
+ * for Film, Average and Lighten; for Darken, which needs bright areas to replace, a field under a bright sky and leaves. Each picture is a GhostView at full opacity, so
  * it is dithered for the 16-bit frame buffer like the ghost.
  */
 public class ModeChooser extends FrameLayout {
     private static final int[] RESULTS = { R.drawable.mode_film, R.drawable.mode_average, R.drawable.mode_lighten,
             R.drawable.mode_darken };
+    /** The example layers per mode. */
+    private static final int[] LAYER1 = { R.drawable.mode_layer1, R.drawable.mode_layer1, R.drawable.mode_layer1,
+            R.drawable.mode_darken_layer1 };
+    private static final int[] LAYER2 = { R.drawable.mode_layer2, R.drawable.mode_layer2, R.drawable.mode_layer2,
+            R.drawable.mode_darken_layer2 };
     /** Per mode: what it does, what it looks like, what it is for. */
     private static final String[][] TEXT = {
             { "Adds the light of every layer; bright parts roll off softly",
@@ -60,10 +66,8 @@ public class ModeChooser extends FrameLayout {
         return v;
     }
 
-    /** Loads the example layers (when the chooser opens); the result follows with setMode. */
+    /** Shows the chooser's pictures for this mode (when it opens). */
     public void open(int mode) {
-        layer1.setBitmap(decode(R.drawable.mode_layer1));
-        layer2.setBitmap(decode(R.drawable.mode_layer2));
         this.mode = -1;
         setMode(mode);
     }
@@ -71,6 +75,10 @@ public class ModeChooser extends FrameLayout {
     public void setMode(int mode) {
         if (mode == this.mode)
             return;
+        if (this.mode < 0 || LAYER1[mode] != LAYER1[this.mode]) {
+            layer1.setBitmap(decode(LAYER1[mode]));
+            layer2.setBitmap(decode(LAYER2[mode]));
+        }
         this.mode = mode;
         result.setBitmap(decode(RESULTS[mode]));
         captions.invalidate();
