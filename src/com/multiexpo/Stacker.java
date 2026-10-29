@@ -257,6 +257,10 @@ public final class Stacker {
                             saveJpeg(layers);
                             continue;
                         }
+                        if (layers.length == 0)
+                            synchronized (slotLock) {
+                                stack.deleteSlotFiles();  // a deleted stack's working files (Trash after centre)
+                            }
                         break;
                     } else if (prev != null && Stack.isPrefix(prev, layers)) {
                         synchronized (slotLock) {

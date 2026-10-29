@@ -34,8 +34,8 @@ import java.util.HashSet;
  * left live view blank and rebooted the camera on exit, as in AnalogSim 0.2.4. Never call setColorDepth here.
  * Milestone 4: every shot is a layer of the stack (Stack), blended at low resolution in linear light by Stacker; the
  * ghost shows the stack so far. Left/right choose the blend mode of the next layer, Trash undoes the last layer (one
- * step), centre twice saves the low-resolution composite to MULTIEXP/ and starts a new stack. The stack survives
- * MENU, crashes and power-off.
+ * step), centre twice saves the low-resolution composite to MULTIEXP/ and starts a new stack; centre then Trash twice
+ * deletes the whole stack (the single shots stay on the card). The stack survives MENU, crashes and power-off.
  * The camera ignores its dials while the app holds it, so dial turns are passed to CameraController.turn().
  */
 public class MainActivity extends BaseActivity implements CameraController.Listener, Stacker.Listener {
@@ -68,7 +68,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int blendMode;
     /** Undo is one step: after an undo, the next one needs a new layer first. */
     private boolean justUndone;
+    /** Centre was pressed once: centre again saves, Trash asks to delete the stack. */
     private boolean confirmSave;
+    /** Trash after centre: Trash again deletes the whole stack. */
+    private boolean confirmDelete;
     private boolean leaving;
     /** The stack's preview size (width, height), to refuse a layer of another size (e.g. 16:9 after 3:2). */
     private int[] stackSize;
@@ -249,7 +252,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 return true;
             case ScalarInput.ISV_KEY_DELETE:
                 if (event.getRepeatCount() == 0)
-                    undo();
+                    trashPressed();
                 return true;
             case ScalarInput.ISV_KEY_ENTER:
                 if (event.getRepeatCount() == 0)
@@ -300,7 +303,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         shots++;
         awaitingFile.add(shots);
-        confirmSave = false;
+        endConfirm.run();
         Logger.i("shot " + shots + " (" + Blend.NAMES[blendMode] + ")");
         blackout.setVisibility(View.VISIBLE);
         updateInfo();
@@ -354,6 +357,40 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         updateInfo();
     }
 
+    /** Trash: Undo, unless centre was just pressed (then: delete the whole stack, after one more Trash). */
+    private void trashPressed() {
+        if (confirmDelete) {
+            endConfirm.run();
+            handler.removeCallbacks(endConfirm);
+            deleteStack();
+        } else if (confirmSave && !stack.saveRequested()) {
+            confirmSave = false;
+            confirmDelete = true;
+            showMessage("Delete all " + stack.size() + " layers? Press Trash again.");
+            handler.removeCallbacks(endConfirm);
+            handler.postDelayed(endConfirm, CONFIRM_MS);
+        } else {
+            undo();
+        }
+    }
+
+    /** The stack is forgotten and its working files go; the single shots on the card are not touched. */
+    private void deleteStack() {
+        int n = stack.size();
+        try {
+            stack.discard();
+            Logger.i("stack deleted: " + n + " layers");
+            showMessage("Stack deleted (" + n + " layers). The single shots stay on the card.");
+        } catch (IOException e) {
+            Logger.e("saving the stack failed", e);
+            showMessage("Could not save the stack: " + e.getMessage());
+        }
+        stackSize = null;
+        justUndone = false;
+        stacker.sync();  // the ghost empties, the composite thread deletes the working files
+        updateInfo();
+    }
+
     private void undo() {
         if (stack.size() == 0) {
             showMessage("Nothing to undo.");
@@ -397,7 +434,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         if (!confirmSave) {
             confirmSave = true;
-            showMessage("Press centre again to save " + stack.size() + " layers and start a new stack.");
+            confirmDelete = false;
+            showMessage("Centre again: save " + stack.size() + " layers.  Trash: delete all.");
             handler.removeCallbacks(endConfirm);
             handler.postDelayed(endConfirm, CONFIRM_MS);
             return;
@@ -419,7 +457,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     private final Runnable endConfirm = new Runnable() {
-        public void run() { confirmSave = false; }
+        public void run() {
+            confirmSave = false;
+            confirmDelete = false;
+        }
     };
 
     public void onGhost(Bitmap b, int layers) {

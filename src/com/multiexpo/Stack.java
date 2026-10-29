@@ -172,11 +172,23 @@ public final class Stack {
         save();
     }
 
-    /** Forgets the working composites (they will be rebuilt from the layers' files). */
+    /** Forgets the working composites and deletes their files (rebuilt from the layers' files, if any). */
     public synchronized void resetComposite() throws IOException {
         curSlot = prevSlot = -1;
         curIds = new int[0];
         prevIds = null;
+        save();
+        deleteSlotFiles();
+    }
+
+    /**
+     * Delete the stack: no layers. The working composites are left to Stacker, which sees that they no longer match
+     * and resets them (deleting the files) once it is not writing one.
+     */
+    public synchronized void discard() throws IOException {
+        layers.clear();
+        width = height = 0;
+        saveRequested = false;
         save();
     }
 
@@ -191,6 +203,13 @@ public final class Stack {
         save();
         for (int s = 0; s < 3; s++)
             slotFile(s).delete();
+    }
+
+    /** Deletes the working files no composite refers to (all of them for an empty stack). */
+    public synchronized void deleteSlotFiles() {
+        for (int s = 0; s < 3; s++)
+            if (s != curSlot && s != prevSlot && slotFile(s).exists() && !slotFile(s).delete())
+                Logger.w("could not delete " + slotFile(s));
     }
 
     /** True if every id in ids is, in order, the id of the layer at that position. */
