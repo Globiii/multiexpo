@@ -1,5 +1,15 @@
 # MultiExpo changelog
 
+## 0.6.5 – saves only while the app is in front; viewer and preview fixes
+- 0.6.x camera test: keep-awake works (saves MEX00012-15 finished with the camera left alone: 5 layers 264 s, 2 layers
+  131-138 s; auto power-off given back after). The viewer is fast with previews (~0.3 s).
+- A 2-layer Film save was lost: it started, the app paused at 120 s, the save went on in the background while the
+  camera left for USB/power-off, failed without the card and was given up. Now Stacker pauses with the activity
+  (setPaused) and resumes with it; a failure while the card is not mounted never counts towards giving a save up.
+- Viewer: the 1616x1080 saves of 0.4.x were decoded whole (7 MB) and ran out of memory next to a running save; now at
+  most ~1000 px wide.
+- ThumbMaker divided per pixel: the encode part of a save grew from 56 s (0.5.1) to 67-70 s; now block by block.
+
 ## 0.6.4 – settings as a full screen
 - User: in the Fn settings the button legends overlap. The panel was drawn over live view, its legend on top of the
   shooting screen's legend and info line. Now the settings cover the whole screen, with the legend in its own band.

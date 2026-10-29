@@ -37,13 +37,19 @@ public final class ThumbMaker {
         for (int r = 0; r < rows; r++, y++) {
             if (outRow >= th)
                 return;
-            int row = r * width;
-            for (int x = 0; x < tw * factor; x++) {
-                int p = argb[row + x], t = x / factor;
-                sumR[t] += (p >> 16) & 0xFF;
-                sumG[t] += (p >> 8) & 0xFF;
-                sumB[t] += p & 0xFF;
-                count[t]++;
+            // block by block: no division per pixel (0.6.0 added ~10 s to a 24 MP save with one)
+            for (int t = 0, x = r * width; t < tw; t++) {
+                int sr = 0, sg = 0, sb = 0;
+                for (int k = 0; k < factor; k++, x++) {
+                    int p = argb[x];
+                    sr += (p >> 16) & 0xFF;
+                    sg += (p >> 8) & 0xFF;
+                    sb += p & 0xFF;
+                }
+                sumR[t] += sr;
+                sumG[t] += sg;
+                sumB[t] += sb;
+                count[t] += factor;
             }
             if ((y + 1) % factor == 0) {
                 for (int t = 0; t < tw; t++) {

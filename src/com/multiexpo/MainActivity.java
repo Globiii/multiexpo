@@ -245,6 +245,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         leaving = false;
         resumed = true;
+        stacker.setPaused(false);
         updateInfo();
     }
 
@@ -252,6 +253,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     protected void onPause() {
         Logger.i("onPause");
         resumed = false;
+        stacker.setPaused(true);  // no saving while the camera may go to USB, playback or power-off
         keepAwake(false);  // the save stops with the app; the camera's auto power-off comes back
         handler.removeCallbacksAndMessages(null);
         if (camera != null) {

@@ -66,6 +66,11 @@ public final class Stacker {
     private final HandlerThread fullThread = new HandlerThread("MultiExpoFullRes", Process.THREAD_PRIORITY_BACKGROUND);
     private final Handler ghostWorker, fullWorker;
     private volatile boolean closed;
+    /**
+     * The app is not in front (onPause): no work, so nothing runs while the camera switches to USB, playback or
+     * power-off. 0.6.0: a save went on in the background, failed when the card went away, and was given up.
+     */
+    private volatile boolean paused;
     private volatile boolean perLayer;
     /** Per layer was given up for this run (card too full). */
     private boolean perLayerOff;
@@ -88,6 +93,17 @@ public final class Stacker {
     public void setPerLayer(boolean on) {
         perLayer = on;
         sync();
+    }
+
+    /** onPause: stop after the current strip (the save starts again later); onResume: carry on. */
+    public void setPaused(boolean p) {
+        paused = p;
+        if (!p)
+            sync();
+    }
+
+    private boolean stopped() {
+        return closed || paused;
     }
 
     /** Something in the stack changed: both threads catch up. */
@@ -113,7 +129,7 @@ public final class Stacker {
         public void run() {
             try {
                 boolean changed = false;
-                while (!closed) {
+                while (!stopped()) {
                     Stack.Layer[] layers = stack.snapshot();
                     if (Stack.isPrefix(ghostIds, layers)) {
                         if (ghostIds.length == layers.length)
@@ -140,7 +156,7 @@ public final class Stacker {
                         changed = true;
                     }
                 }
-                if (changed && !closed)
+                if (changed && !stopped())
                     publishGhost(stack.snapshot());
             } catch (OutOfMemoryError e) {
                 Logger.e("ghost: out of memory", e);
@@ -214,7 +230,7 @@ public final class Stacker {
     private final Runnable fullSync = new Runnable() {
         public void run() {
             try {
-                while (!closed) {
+                while (!stopped()) {
                     Stack.SaveJob job = stack.firstJob();
                     if (job != null) {
                         if (!runSave(job))
@@ -302,8 +318,8 @@ public final class Stacker {
                 o.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 Rect r = new Rect();
                 for (int y = 0; y < h; y += STRIP) {
-                    if (closed || !Stack.isPrefix(Stack.ids(layers, n), stack.snapshot()))
-                        return !closed;  // not committed: redone (or no longer wanted)
+                    if (stopped() || !Stack.isPrefix(Stack.ids(layers, n), stack.snapshot()))
+                        return !stopped();  // not committed: redone (or no longer wanted)
                     int rows = Math.min(STRIP, h - y);
                     long a = SystemClock.elapsedRealtime();
                     r.set(0, y, w, y + rows);
@@ -420,8 +436,8 @@ public final class Stacker {
                 Rect r = new Rect();
                 int lastPercent = -1;
                 for (int y = 0; y < h; y += STRIP) {
-                    if (closed)
-                        throw new IOException("closed while saving");  // the job stays queued
+                    if (stopped())
+                        throw new IOException("app left while saving");  // the job stays queued
                     int rows = Math.min(STRIP, h - y);
                     if (in != null) {
                         long a = SystemClock.elapsedRealtime();
@@ -484,8 +500,12 @@ public final class Stacker {
             progress(-1);
             return true;
         } catch (IOException e) {
-            if (closed)
+            if (stopped())
                 return false;
+            if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+                Logger.w("save " + job.id + ": the card went away (" + e.getMessage() + "); tried again later");
+                return false;  // not the stack's fault: never counted towards giving it up
+            }
             return saveFailed(job, e);
         } catch (OutOfMemoryError e) {
             Logger.e("save " + job.id + ": out of memory, heap " + heapMb() + ", native "

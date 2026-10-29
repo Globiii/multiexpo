@@ -58,7 +58,11 @@ final class SavedStacks {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(jpg.getPath(), bounds);
-                o.inSampleSize = bounds.outWidth > 2000 ? 8 : 1;  // 1616x1080 saves of 0.4.x: small enough as they are
+                // at most ~1000 px wide: 1/8 of a 24 MP save, 1/2 of the 1616x1080 saves of 0.4.x (whole, 7 MB, they
+                // ran out of memory next to a running save, 0.6.4)
+                o.inSampleSize = 1;
+                while (bounds.outWidth / o.inSampleSize > 1000)
+                    o.inSampleSize *= 2;
                 b = BitmapFactory.decodeFile(jpg.getPath(), o);
             }
         } catch (OutOfMemoryError e) {
