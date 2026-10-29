@@ -1,5 +1,10 @@
 # MultiExpo changelog
 
+## 0.7.2 – new app icon
+- A double-exposure icon in the style the user showed: a head-and-shoulders profile (drawn for the app) filled with
+  pink cherry blossoms against blue sky (CC0 photo, THIRD_PARTY_NOTICES.md) on a white print. Replaces the film-frame
+  icon copied from AnalogSim, so the two apps are told apart in the camera's list. 512 px master in tools/icon-512.png.
+
 ## 0.7.1 – Darken has its own example pair
 - User, on the harness: with the night city, Darken removes the sunset sky completely. Correct (the city is darker
   everywhere in the sky), but a poor example for Darken, which replaces bright areas.

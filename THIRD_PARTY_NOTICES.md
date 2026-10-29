@@ -22,6 +22,12 @@ two photos scaled down; `mode_film.jpg`, `mode_average.jpg`,
 `mode_lighten.jpg` and `mode_darken.jpg` are the pairs blended at 1200x800 with MultiExpo's own blend code (`Blend`,
 the Darken one through the desktop harness `tools/blend.sh`), then scaled down.
 
+## App icon
+
+`res/drawable-*/ic_launcher.png` (and the 512 px master `tools/icon-512.png`): a head-and-shoulders profile drawn for
+MultiExpo, filled with a crop of *Pink cherry blossom on blue (Unsplash).jpg*, Karolien Brughmans (via Unsplash /
+Wikimedia Commons), **CC0 1.0**. https://commons.wikimedia.org/wiki/File:Pink_cherry_blossom_on_blue_(Unsplash).jpg
+
 ## Code
 
 - `BaseActivity`, `Logger`, `CameraController` and others come from AnalogSim (same author). Its BaseActivity follows
