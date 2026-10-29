@@ -32,11 +32,13 @@ import java.util.HashSet;
  * Fn turns it on and off. The frame buffer stays at the system's 16 bits: switching it to 32-bit on this screen (0.3.0)
  * left live view blank and rebooted the camera on exit, as in AnalogSim 0.2.4. Never call setColorDepth here.
  * Milestone 4: every shot is a layer of the stack (Stack), blended in linear light by Stacker; the ghost shows the
- * stack so far. Left/right choose the blend mode of the next layer, Trash undoes the last layer (one step); centre
- * then Trash twice deletes the whole stack (the single shots stay on the card). The stack survives MENU, crashes and
- * power-off.
- * Milestone 5: centre twice saves the stack as a full-resolution JPEG in the background (shooting goes on at once);
- * Fn opens the settings (SettingsView): Ghost on/off and Full-res "at save" / "per layer".
+ * stack so far. Left/right choose the blend mode of the next layer, Trash undoes the last layer (one step). The stack
+ * survives MENU, crashes and power-off.
+ * Milestone 5: a stack is saved as a full-resolution JPEG in the background (shooting goes on at once); Fn opens the
+ * settings (SettingsView).
+ * Milestone 6: centre opens the finish screen (Save / Keep shooting / Discard); after each layer the composite is
+ * shown for a moment (review); the Film exposure hint; the saved stacks can be viewed in the app (Fn, Saved stacks).
+ * The finish screen, the review and the viewer are one PictureScreen over live view, not activities of their own.
  * The camera ignores its dials while the app holds it, so dial turns are passed to CameraController.turn().
  */
 public class MainActivity extends BaseActivity implements CameraController.Listener, Stacker.Listener {
@@ -50,11 +52,21 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int[] OPACITY = { 25, 50, 75 };
     private static final String PREF_BLEND_MODE = "blendMode";
     private static final String PREF_PER_LAYER = "perLayer";
-    private static final String[] SETTING_LABELS = { "Ghost", "Full-res" };
+    private static final String PREF_REVIEW = "review";
+    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Review", "Saved stacks" };
     private static final String[] SETTING_HINTS = { "The stack so far over live view (up/down: opacity)",
-            "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)" };
-    /** Centre must be pressed again within this time to save. */
+            "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
+            "Show the composite for a moment after each layer",
+            "View the stacks saved on the card (left/right or centre: open)" };
+    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_REVIEW = 2, ROW_SAVED = 3;
+    /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
+    /** How long the composite is shown after each layer (PLAN.md: about 2 seconds). */
+    private static final int REVIEW_MS = 2000;
+    /** No review if a key was pressed this recently (half press while framing the next layer). */
+    private static final int REVIEW_QUIET_MS = 2000;
+    private static final int SHOOTING = 0, FINISH = 1, REVIEW = 2, VIEWER = 3;
+    private static final String[] FINISH_OPTIONS = { "Save", "Keep shooting", "Discard" };
     private static final int SAVED_MESSAGE_MS = 8000;
     /** The auto power-off hold is renewed this often while saving (Recipe Lab: every minute). */
     private static final int APO_RENEW_MS = 60000;
@@ -81,10 +93,21 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int blendMode;
     /** Undo is one step: after an undo, the next one needs a new layer first. */
     private boolean justUndone;
-    /** Centre was pressed once: centre again saves, Trash asks to delete the stack. */
-    private boolean confirmSave;
-    /** Trash after centre: Trash again deletes the whole stack. */
-    private boolean confirmDelete;
+    /** What is in front: live view (SHOOTING) or the picture screen as FINISH, REVIEW or VIEWER. */
+    private int screen = SHOOTING;
+    private PictureScreen picture;
+    private int finishChoice;
+    /** The finish screen asks before Discard. */
+    private boolean confirmDiscard;
+    private boolean reviewOn;
+    /** Layers the review has shown; the ghost of a new layer beyond it is reviewed. */
+    private int reviewedLayers;
+    /** When a key was last pressed: no review pops up while someone is busy framing the next shot. */
+    private long lastKeyMs;
+    private java.util.List<File> viewerFiles;
+    private int viewerIndex, viewerLoad;
+    private android.os.HandlerThread viewerThread;
+    private Handler viewerWorker;
     private boolean leaving;
     /** MENU was pressed once while saving: the next MENU leaves. */
     private boolean menuConfirm;
@@ -145,6 +168,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         Logger.i("stack: " + stack.describe() + "; heap max " + Runtime.getRuntime().maxMemory() / (1024 * 1024)
                 + " MB");
+        if (stack.jobCount() == 0)
+            Stacker.cleanUp(stack, new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK"));
+        reviewOn = ghostPrefs.getBoolean(PREF_REVIEW, true);
+        reviewedLayers = stack.size();  // the ghost rebuilt at start is not a new layer
         stacker = new Stacker(stack, this);
         perLayer = ghostPrefs.getBoolean(PREF_PER_LAYER, false);
         stacker.setPerLayer(perLayer);  // also starts both threads on the loaded stack
@@ -159,6 +186,14 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         hud = new HudView(this);
         root.addView(hud, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+
+        picture = new PictureScreen(this);
+        picture.setVisibility(View.GONE);
+        root.addView(picture, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+        viewerThread = new android.os.HandlerThread("MultiExpoViewer");
+        viewerThread.start();
+        viewerWorker = new Handler(viewerThread.getLooper());
 
         message = new TextView(this);
         Theme.pill(message);
@@ -183,6 +218,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     protected void onDestroy() {
         stacker.close();
         ghost.close();
+        picture.close();
+        viewerThread.quit();
         super.onDestroy();
     }
 
@@ -222,6 +259,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         message.setVisibility(View.GONE);
         blackout.setVisibility(View.GONE);
+        closeScreen();
+        settings.setVisibility(View.GONE);
         if (!awaitingFile.isEmpty())
             Logger.w("leaving with " + awaitingFile.size() + " shot(s) still waiting for a file");
         super.onPause();
@@ -231,8 +270,13 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     @Override
     protected boolean onScalarKeyDown(int scanCode, KeyEvent event) {
-        if (settings.getVisibility() == View.VISIBLE && event.getRepeatCount() == 0 && settingsKey(scanCode))
+        lastKeyMs = android.os.SystemClock.elapsedRealtime();
+        if (screen != SHOOTING) {
+            if (event.getRepeatCount() > 0 || screenKey(scanCode))
+                return true;
+        } else if (settings.getVisibility() == View.VISIBLE && event.getRepeatCount() == 0 && settingsKey(scanCode)) {
             return true;
+        }
         if (camera == null)
             return false;
         switch (scanCode) {
@@ -280,11 +324,11 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 return true;
             case ScalarInput.ISV_KEY_DELETE:
                 if (event.getRepeatCount() == 0)
-                    trashPressed();
+                    undo();
                 return true;
             case ScalarInput.ISV_KEY_ENTER:
                 if (event.getRepeatCount() == 0)
-                    finishPressed();
+                    openFinish();
                 return true;
             case ScalarInput.ISV_KEY_MODE_DIAL:
                 // No settings callback reports a mode dial turn while the app holds the camera.
@@ -327,7 +371,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         shots++;
         awaitingFile.add(shots);
-        endConfirm.run();
         Logger.i("shot " + shots + " (" + Blend.NAMES[blendMode] + ")");
         blackout.setVisibility(View.VISIBLE);
         updateInfo();
@@ -347,32 +390,46 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     private void renderSettings() {
-        settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off", perLayer ? "Per layer" : "At save" },
-                SETTING_HINTS, settingsRow);
+        settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off", perLayer ? "Per layer" : "At save",
+                reviewOn ? "On" : "Off", "Open" }, SETTING_HINTS, settingsRow);
     }
 
     /** Keys while the settings are open. @return true if the key was used (others work as usual, e.g. shutter) */
     private boolean settingsKey(int scanCode) {
         switch (scanCode) {
             case ScalarInput.ISV_KEY_UP:
-            case ScalarInput.ISV_KEY_DOWN:
-                settingsRow = (settingsRow + 1) % SETTING_LABELS.length;  // two lines: up and down both switch
+            case ScalarInput.ISV_KEY_DOWN: {
+                int n = SETTING_LABELS.length;
+                settingsRow = (settingsRow + (scanCode == ScalarInput.ISV_KEY_DOWN ? 1 : n - 1)) % n;
                 renderSettings();
                 return true;
+            }
             case ScalarInput.ISV_KEY_LEFT:
             case ScalarInput.ISV_KEY_RIGHT:
-                if (settingsRow == 0) {
+                if (settingsRow == ROW_GHOST) {
                     setGhostOn(!ghostOn);
-                } else {
+                } else if (settingsRow == ROW_FULL_RES) {
                     perLayer = !perLayer;
                     ghostPrefs.edit().putBoolean(PREF_PER_LAYER, perLayer).commit();
                     Logger.i("full-res: " + (perLayer ? "per layer" : "at save"));
                     stacker.setPerLayer(perLayer);
+                } else if (settingsRow == ROW_REVIEW) {
+                    reviewOn = !reviewOn;
+                    ghostPrefs.edit().putBoolean(PREF_REVIEW, reviewOn).commit();
+                    Logger.i("review " + (reviewOn ? "on" : "off"));
+                } else {
+                    openViewer();
+                    return true;
                 }
                 renderSettings();
                 return true;
-            case ScalarInput.ISV_KEY_FN:
             case ScalarInput.ISV_KEY_ENTER:
+                if (settingsRow == ROW_SAVED)
+                    openViewer();
+                else
+                    settings.setVisibility(View.GONE);
+                return true;
+            case ScalarInput.ISV_KEY_FN:
                 settings.setVisibility(View.GONE);
                 return true;
             case ScalarInput.ISV_KEY_S2:
@@ -419,23 +476,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         updateInfo();
     }
 
-    /** Trash: Undo, unless centre was just pressed (then: delete the whole stack, after one more Trash). */
-    private void trashPressed() {
-        if (confirmDelete) {
-            endConfirm.run();
-            handler.removeCallbacks(endConfirm);
-            deleteStack();
-        } else if (confirmSave) {
-            confirmSave = false;
-            confirmDelete = true;
-            showMessage("Delete all " + stack.size() + " layers? Press Trash again.");
-            handler.removeCallbacks(endConfirm);
-            handler.postDelayed(endConfirm, CONFIRM_MS);
-        } else {
-            undo();
-        }
-    }
-
     /** The stack is forgotten and its working files go; the single shots on the card are not touched. */
     private void deleteStack() {
         int n = stack.size();
@@ -465,7 +505,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         try {
             Stack.Layer l = stack.removeLast();
             justUndone = true;
-            confirmSave = false;
             Logger.i("undo: layer " + (stack.size() + 1) + " (" + l.file + ") removed");
             showMessage("Layer " + (stack.size() + 1) + " undone.");
         } catch (IOException e) {
@@ -476,26 +515,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         updateInfo();
     }
 
-    /** Centre: finish the stack. Pressed twice, saves it at full resolution in the background and starts anew. */
-    private void finishPressed() {
-        if (stack.size() == 0) {
-            showMessage("No layers yet.");
-            return;
-        }
-        if (!awaitingFile.isEmpty()) {
-            showMessage("Waiting for the last picture...");
-            return;
-        }
-        if (!confirmSave) {
-            confirmSave = true;
-            confirmDelete = false;
-            showMessage("Centre again: save " + stack.size() + " layers.  Trash: delete all.");
-            handler.removeCallbacks(endConfirm);
-            handler.postDelayed(endConfirm, CONFIRM_MS);
-            return;
-        }
-        confirmSave = false;
-        handler.removeCallbacks(endConfirm);
+    /** Saves the stack at full resolution in the background; a new stack begins at once. */
+    private void saveStack() {
         int n = stack.size();
         try {
             Stack.SaveJob job = stack.finish();
@@ -512,16 +533,199 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         updateInfo();
     }
 
-    private final Runnable endConfirm = new Runnable() {
+    public void onGhost(Bitmap b, int layers) {
+        ghost.setBitmap(b);
+        if (layers > reviewedLayers && reviewOn && screen == SHOOTING && settings.getVisibility() != View.VISIBLE
+                && awaitingFile.isEmpty() && android.os.SystemClock.elapsedRealtime() - lastKeyMs > REVIEW_QUIET_MS)
+            showReview(layers);
+        reviewedLayers = layers;
+        updateInfo();
+    }
+
+    // ---------------------------------------------------------------- picture screens
+
+    /** Centre: the finish screen, the whole composite with Save / Keep shooting / Discard. */
+    private void openFinish() {
+        if (stack.size() == 0) {
+            showMessage("No layers yet.");
+            return;
+        }
+        if (!awaitingFile.isEmpty()) {
+            showMessage("Waiting for the last picture...");
+            return;
+        }
+        picture.setPicture(ghost.copyBitmap());
+        finishChoice = 0;
+        confirmDiscard = false;
+        renderFinish();
+        show(FINISH);
+    }
+
+    private void renderFinish() {
+        int n = stack.size();
+        String info = n + (n == 1 ? " layer" : " layers") + "  ·  " + modesOf(stack.snapshot());
+        if (confirmDiscard)
+            picture.setCaptions("Discard this stack?", info + "  ·  the single shots stay on the card",
+                    new String[] { "Delete " + n + (n == 1 ? " layer" : " layers"), "Cancel" }, finishChoice,
+                    "WHEEL|Choose", "OK|Confirm", "MENU|Back");
+        else
+            picture.setCaptions("Finish stack", info, FINISH_OPTIONS, finishChoice,
+                    "WHEEL|Choose", "OK|Confirm", "MENU|Back");
+    }
+
+    private static String modesOf(Stack.Layer[] layers) {
+        if (layers.length == 0)
+            return "";
+        return Stack.folderFor(layers).equals("MIXED") ? "mixed modes" : Blend.NAMES[layers[0].mode];
+    }
+
+    /** After a new layer: the composite for REVIEW_MS. Any key ends it; shutter and half press go on to shoot. */
+    private void showReview(int layers) {
+        Bitmap b = ghost.copyBitmap();
+        if (b == null)
+            return;
+        picture.setPicture(b);
+        Stack.Layer[] all = stack.snapshot();
+        String mode = layers <= all.length ? Blend.NAMES[all[layers - 1].mode] : "";
+        picture.setCaptions("Layer " + layers, mode + "  ·  " + modesOf(all) + " stack", null, 0, "ANY KEY|Back");
+        show(REVIEW);
+        handler.removeCallbacks(endReview);
+        handler.postDelayed(endReview, REVIEW_MS);
+    }
+
+    private final Runnable endReview = new Runnable() {
         public void run() {
-            confirmSave = false;
-            confirmDelete = false;
+            if (screen == REVIEW)
+                closeScreen();
         }
     };
 
-    public void onGhost(Bitmap b, int layers) {
-        ghost.setBitmap(b);
-        updateInfo();
+    /** Fn, Saved stacks: the composites on the card, newest first. */
+    private void openViewer() {
+        settings.setVisibility(View.GONE);
+        viewerFiles = SavedStacks.list();
+        if (viewerFiles.isEmpty()) {
+            showMessage("No saved stacks on the card yet.");
+            return;
+        }
+        viewerIndex = 0;
+        show(VIEWER);
+        loadViewer();
+    }
+
+    private void loadViewer() {
+        final File f = viewerFiles.get(viewerIndex);
+        final int load = ++viewerLoad;
+        final String title = f.getName() + "   " + (viewerIndex + 1) + " / " + viewerFiles.size();
+        picture.setPicture(null);
+        picture.setCaptions(title, "Loading...", null, 0, "LEFT/RIGHT|Browse", "MENU|Back");
+        viewerWorker.removeCallbacksAndMessages(null);
+        viewerWorker.post(new Runnable() {
+            public void run() {
+                final Bitmap b = SavedStacks.load(f);
+                final String info = "MULTIEXP/" + f.getParentFile().getName() + "  ·  " + SavedStacks.describe(f);
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (load != viewerLoad || screen != VIEWER) {
+                            if (b != null)
+                                b.recycle();
+                            return;
+                        }
+                        picture.setPicture(b);
+                        picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
+                                "LEFT/RIGHT|Browse", "MENU|Back");
+                    }
+                });
+            }
+        });
+    }
+
+    private void show(int which) {
+        screen = which;
+        settings.setVisibility(View.GONE);
+        picture.setVisibility(View.VISIBLE);
+        picture.invalidate();
+    }
+
+    private void closeScreen() {
+        if (screen == SHOOTING)
+            return;
+        screen = SHOOTING;
+        handler.removeCallbacks(endReview);
+        viewerLoad++;  // a picture still loading is dropped
+        picture.setVisibility(View.GONE);
+        picture.setPicture(null);
+    }
+
+    /** Keys while a picture screen is in front. @return true if used; false lets the shooting screen have it too */
+    private boolean screenKey(int scanCode) {
+        int dir = 0;
+        switch (scanCode) {
+            case ScalarInput.ISV_KEY_LEFT:
+            case ScalarInput.ISV_DIAL_2_COUNTERCW:
+            case ScalarInput.ISV_DIAL_KURU_COUNTERCW:
+                dir = -1;
+                break;
+            case ScalarInput.ISV_KEY_RIGHT:
+            case ScalarInput.ISV_DIAL_2_CLOCKWISE:
+            case ScalarInput.ISV_DIAL_KURU_CLOCKWISE:
+                dir = +1;
+                break;
+        }
+        if (screen == REVIEW) {
+            closeScreen();
+            // the shutter keeps working: half press focuses, full press shoots the next layer
+            return scanCode != ScalarInput.ISV_KEY_S1_1 && scanCode != ScalarInput.ISV_KEY_S1_2
+                    && scanCode != ScalarInput.ISV_KEY_S2;
+        }
+        if (screen == VIEWER) {
+            if (dir != 0 && viewerFiles.size() > 1) {
+                viewerIndex = (viewerIndex + dir + viewerFiles.size()) % viewerFiles.size();
+                loadViewer();
+            } else if (scanCode == ScalarInput.ISV_KEY_ENTER || scanCode == ScalarInput.ISV_KEY_FN) {
+                closeScreen();
+            }
+            return true;
+        }
+        // FINISH
+        int count = confirmDiscard ? 2 : FINISH_OPTIONS.length;
+        if (dir != 0) {
+            finishChoice = Math.max(0, Math.min(count - 1, finishChoice + dir));
+            renderFinish();
+        } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
+            finishConfirmed();
+        } else if (scanCode == ScalarInput.ISV_KEY_S2) {
+            closeScreen();
+            return false;  // keep shooting, straight away
+        }
+        return true;
+    }
+
+    private void finishConfirmed() {
+        if (confirmDiscard) {
+            if (finishChoice == 0) {
+                closeScreen();
+                deleteStack();
+            } else {
+                confirmDiscard = false;
+                finishChoice = 2;
+                renderFinish();
+            }
+            return;
+        }
+        switch (finishChoice) {
+            case 0:
+                closeScreen();
+                saveStack();
+                break;
+            case 1:
+                closeScreen();
+                break;
+            default:
+                confirmDiscard = true;
+                finishChoice = 1;  // Cancel first: deleting takes a deliberate turn of the wheel
+                renderFinish();
+        }
     }
 
     public void onProgress(int percent) {
@@ -545,6 +749,16 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** MENU: the stack is kept; shots whose file has not arrived yet are waited for (max LEAVE_WAIT_MS). */
     @Override
     protected void onMenuKeyUp() {
+        if (screen != SHOOTING) {
+            if (screen == FINISH && confirmDiscard) {
+                confirmDiscard = false;
+                finishChoice = 2;
+                renderFinish();
+            } else {
+                closeScreen();
+            }
+            return;
+        }
         if (settings.getVisibility() == View.VISIBLE) {
             settings.setVisibility(View.GONE);
             return;
@@ -724,6 +938,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (perLayer && stack != null && stack.pending() > 0)
             s.append(" (" + stack.pending() + " to blend)");
         s.append("  ·  ").append(Blend.NAMES[blendMode]);
+        if (blendMode == Blend.FILM && layers > 0)
+            s.append(" ").append(Blend.filmHint(layers));
         s.append("  ·  ghost ").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
         return s.toString();
     }

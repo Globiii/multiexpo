@@ -132,6 +132,20 @@ public final class Blend {
         }
     }
 
+    /**
+     * The Film exposure hint for the next layer (PLAN.md: about -1 stop for 2 layers, -2 for 4, the film shooters'
+     * rule): each of n equal layers gets 1/n of the light, -log2(n) stops, here in 1/3 stops as the camera shows them.
+     * @param layersBefore layers already in the stack; "" when the next is the first
+     */
+    public static String filmHint(int layersBefore) {
+        int n = layersBefore + 1;
+        if (n < 2)
+            return "";
+        int thirds = (int) Math.round(3 * Math.log(n) / Math.log(2));
+        int whole = thirds / 3, rest = thirds % 3;
+        return "-" + whole + (rest == 0 ? "" : rest == 1 ? ".3" : ".7") + " EV";
+    }
+
     /** Composite -> opaque 0xAARRGGBB pixels through an output() table. */
     public static void toArgb(char[] comp, int count, byte[] out8, int[] argb) {
         for (int i = 0, j = 0; i < count; i++, j += 3)

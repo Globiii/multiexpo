@@ -1,5 +1,18 @@
 # MultiExpo changelog
 
+## 0.6.0 – milestone 6 (polish)
+- Finish screen (centre): the composite with Save / Keep shooting / Discard (wheel or left/right, centre confirms,
+  MENU back); Discard asks once more with Cancel preselected. Replaces "centre twice" and "centre, Trash twice";
+  Trash is only Undo again.
+- Review: after each layer the composite is shown for 2 s (any key ends it; shutter and half press go on to shoot);
+  not while keys were pressed in the last 2 s. Fn panel: Review on/off.
+- Film exposure hint in the info line: -1 EV for the 2nd layer, -1.7 for the 3rd, -2 for the 4th (-log2(n), 1/3 EV).
+- Each save also writes MEXnnnnn.THM (750x500 preview, `ThumbMaker` while streaming) and MEXnnnnn.JSN (stack record:
+  source files, mode per layer, first shot's date; .JSN because card names must be 8.3).
+- Viewer (Fn, Saved stacks): saved composites newest first, left/right or the wheel browse; older saves without a
+  preview are decoded at 1/8.
+- At start with no save waiting: stale .TMP files and unused working files are deleted, an empty WORK folder too.
+
 ## 0.5.2 – milestone 5: the camera stays on while saving
 - 0.5.1 camera result (first full-resolution save): MULTIEXP/AVERAGE/MEX00011.JPG, 2 layers, 6000x4000, 2.2 MB, EXIF
   of the first shot, in 127 s: decoders 4 s, decode 35 s, blend 30 s, encode 56 s. PC recomputation from the

@@ -56,6 +56,8 @@ public final class Stacker {
     /** Rows per strip at full resolution: 6000 x 32 is 2.3 MB of strip buffers in the 24 MB heap. */
     private static final int STRIP = 32;
     private static final int JPEG_QUALITY = 92;
+    /** The viewer's preview of a save is 1/8 of it: 750x500 at 24 MP. */
+    private static final int THUMB_FACTOR = 8;
 
     private final Stack stack;
     private final Listener listener;
@@ -404,9 +406,11 @@ public final class Stacker {
             tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
             FileOutputStream fos = new FileOutputStream(tmp);
             long tDecode = 0, tBlend = 0, tRead = 0, tEncode = 0;
+            ThumbMaker thumb;
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
                 JpegWriter jpeg = new JpegWriter(out, w, h, JPEG_QUALITY, exif);
+                thumb = new ThumbMaker(w, h, THUMB_FACTOR);
                 byte[] out8 = Blend.output(Stack.shoulder(layers, n));
                 char[] comp = new char[w * STRIP * 3];
                 byte[] bytes = in != null ? new byte[comp.length * 2] : null;
@@ -439,6 +443,7 @@ public final class Stacker {
                     long a = SystemClock.elapsedRealtime();
                     Blend.toArgb(comp, w * rows, out8, px);
                     jpeg.write(px, 0, rows);
+                    thumb.add(px, rows);
                     tEncode += SystemClock.elapsedRealtime() - a;
                     int percent = (int) ((long) (y + rows) * 100 / h);
                     if (percent != lastPercent) {
@@ -459,6 +464,7 @@ public final class Stacker {
             if (!tmp.renameTo(file))
                 throw new IOException("rename " + tmp + " failed");
             tmp = null;
+            writeExtras(file, layers, w, h, thumb);
             StringBuilder modes = new StringBuilder();
             for (Stack.Layer l : layers)
                 modes.append(' ').append(Blend.NAMES[l.mode]);
@@ -512,7 +518,65 @@ public final class Stacker {
         return false;
     }
 
-    private static void deleteTmpFiles() {
+    /**
+     * Next to a saved composite: MEXnnnnn.THM, a 750x500 preview for the in-app viewer, and MEXnnnnn.JSN, the stack
+     * record (PLAN.md: source files, blend mode per layer, date; ".JSN" because card names must be 8.3). Neither is
+     * needed for the composite itself, so a failure here is only logged.
+     */
+    private static void writeExtras(File file, Stack.Layer[] layers, int w, int h, ThumbMaker thumb) {
+        String base = file.getName().substring(0, file.getName().length() - 4);
+        try {
+            FileOutputStream fos = new FileOutputStream(new File(file.getParentFile(), base + ".THM"));
+            try {
+                OutputStream out = new BufferedOutputStream(fos, 1 << 16);
+                JpegWriter jw = new JpegWriter(out, thumb.width(), thumb.height(), 85);
+                jw.write(thumb.pixels(), 0, thumb.height());
+                jw.finish();
+                out.flush();
+            } finally {
+                fos.close();
+            }
+        } catch (Throwable t) {
+            Logger.w("preview of " + file + " not written", t);
+        }
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("composite", file.getName());
+            o.put("width", w);
+            o.put("height", h);
+            o.put("shoulder", Stack.shoulder(layers, layers.length));
+            String date = null;
+            File first = CardImages.jpegFor(layers[0].file);
+            if (first != null)
+                date = new android.media.ExifInterface(first.getPath()).getAttribute(
+                        android.media.ExifInterface.TAG_DATETIME);
+            if (date != null)
+                o.put("date", date);  // the first shot's (the Android clock is never set on the camera)
+            org.json.JSONArray ls = new org.json.JSONArray();
+            for (Stack.Layer l : layers)
+                ls.put(new org.json.JSONObject().put("file", l.file + ".JPG").put("mode", Blend.NAMES[l.mode]));
+            o.put("layers", ls);
+            FileOutputStream fos = new FileOutputStream(new File(file.getParentFile(), base + ".JSN"));
+            try {
+                fos.write(o.toString(2).getBytes("UTF-8"));
+            } finally {
+                fos.close();
+            }
+        } catch (Throwable t) {
+            Logger.w("stack record of " + file + " not written", t);
+        }
+    }
+
+    /** At start, with no save waiting: half-written saves and working files nothing refers to go. */
+    static void cleanUp(Stack stack, File workDir) {
+        deleteTmpFiles();
+        stack.deleteSlotFiles();
+        String[] left = workDir.list();
+        if (left != null && left.length == 0)
+            workDir.delete();
+    }
+
+    static void deleteTmpFiles() {
         File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
         File[] dirs = root.listFiles();
         for (int i = 0; dirs != null && i < dirs.length; i++) {

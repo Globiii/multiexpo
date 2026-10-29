@@ -88,6 +88,13 @@ public class BlendTest {
         check(Math.abs(d1 / d0 - 1) < 0.01, "shoulder slope 1 at the join");
         check(out(Blend.ONE + 1, false) == 255, "without shoulder, over white clips");
 
+        // Film exposure hint: -1 EV for 2 layers, -2 for 4, in thirds between
+        check(Blend.filmHint(0).equals(""), "no hint for the first layer");
+        check(Blend.filmHint(1).equals("-1 EV"), "2 layers: " + Blend.filmHint(1));
+        check(Blend.filmHint(2).equals("-1.7 EV"), "3 layers: " + Blend.filmHint(2));
+        check(Blend.filmHint(3).equals("-2 EV"), "4 layers: " + Blend.filmHint(3));
+        check(Blend.filmHint(7).equals("-3 EV"), "8 layers: " + Blend.filmHint(7));
+
         // toArgb
         int[] argb = new int[1];
         Blend.toArgb(new char[] { (char) Blend.ONE, 0, (char) lin[128] }, 1, Blend.output(false), argb);

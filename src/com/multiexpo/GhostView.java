@@ -61,6 +61,20 @@ public class GhostView extends FilmView {
         invalidate();
     }
 
+    /** A copy of the current picture (for the finish screen and the review), or null. */
+    public Bitmap copyBitmap() {
+        synchronized (lock) {
+            if (bitmap == null || bitmap.isRecycled())
+                return null;
+            try {
+                return bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            } catch (OutOfMemoryError e) {
+                Logger.e("out of memory copying the ghost", e);
+                return null;
+            }
+        }
+    }
+
     /** Stops the worker and frees the bitmaps; the view is unusable afterwards. */
     public void close() {
         worker.removeCallbacksAndMessages(null);
