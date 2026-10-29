@@ -57,13 +57,17 @@ public class BlendTest {
         Blend.apply(Blend.AVERAGE, 40000, new int[] { grey(255) }, 1, comp);
         check(comp[0] > 65000, "average at layer 40000 does not overflow: " + (int) comp[0]);
 
-        // Lighten / Darken, per channel
+        // Lighten / Darken take whole pixels by luminance: never a colour that was in neither shot
         char[] c2 = new char[3];
-        Blend.apply(Blend.LIGHTEN, 1, new int[] { 0xFFFF0000 }, 1, c2);
-        Blend.apply(Blend.LIGHTEN, 2, new int[] { 0xFF0000FF }, 1, c2);
-        check(c2[0] == Blend.ONE && c2[1] == 0 && c2[2] == Blend.ONE, "lighten per channel: red + blue = magenta");
-        Blend.apply(Blend.DARKEN, 3, new int[] { 0xFF808080 }, 1, c2);
-        check(c2[0] == lin[128] && c2[1] == 0 && c2[2] == lin[128], "darken per channel");
+        Blend.apply(Blend.LIGHTEN, 1, new int[] { 0xFFFF0000 }, 1, c2);   // red, luminance 0.21
+        Blend.apply(Blend.LIGHTEN, 2, new int[] { 0xFF0000FF }, 1, c2);   // blue, 0.07: darker, not taken
+        check(c2[0] == Blend.ONE && c2[1] == 0 && c2[2] == 0, "lighten keeps the whole brighter pixel (red), no magenta");
+        Blend.apply(Blend.LIGHTEN, 3, new int[] { 0xFF00FF00 }, 1, c2);   // green, 0.72: brighter, taken whole
+        check(c2[0] == 0 && c2[1] == Blend.ONE && c2[2] == 0, "lighten takes the brighter pixel whole (green)");
+        Blend.apply(Blend.DARKEN, 4, new int[] { 0xFF2060E0 }, 1, c2);    // a blue darker than green: taken whole
+        check(c2[0] == lin[0x20] && c2[1] == lin[0x60] && c2[2] == lin[0xE0], "darken takes the darker pixel whole");
+        Blend.apply(Blend.DARKEN, 5, new int[] { 0xFFFFA040 }, 1, c2);    // orange, brighter: kept out
+        check(c2[0] == lin[0x20] && c2[1] == lin[0x60] && c2[2] == lin[0xE0], "darken keeps the darker pixel");
         check(stack(Blend.DARKEN, 200, 50, 120) == lin[50], "darken keeps the darkest");
         check(stack(Blend.LIGHTEN, 50, 200, 120) == lin[200], "lighten keeps the brightest");
 

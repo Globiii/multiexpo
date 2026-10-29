@@ -11,7 +11,8 @@ package com.multiexpo;
  * Modes, for layer n (1-based; the first layer is just copied in, whatever its mode):
  *  - FILM: adds the light;
  *  - AVERAGE: C = C * (n-1)/n + S/n, so every layer has an equal share and brightness stays steady;
- *  - LIGHTEN / DARKEN: the brighter / darker value, per colour channel.
+ *  - LIGHTEN / DARKEN: the brighter / darker pixel, whole, by its linear luminance. Per channel (0.4.x) mixed the
+ *    channels of different shots into colours neither had (blue + orange gave magenta), camera test 2026-10-29.
  * No android.* imports: tested by tools/test.sh.
  */
 public final class Blend {
@@ -110,23 +111,22 @@ public final class Blend {
                 break;
             }
             case LIGHTEN:
+            case DARKEN: {
+                boolean lighten = mode == LIGHTEN;
                 for (int i = 0, j = 0; i < count; i++, j += 3) {
                     int p = argb[i];
                     int r = lin[(p >> 16) & 0xFF], g = lin[(p >> 8) & 0xFF], b = lin[p & 0xFF];
-                    if (r > comp[j]) comp[j] = (char) r;
-                    if (g > comp[j + 1]) comp[j + 1] = (char) g;
-                    if (b > comp[j + 2]) comp[j + 2] = (char) b;
+                    // Rec. 709 luminance weights in 1/256: 0.2126, 0.7152, 0.0722
+                    int ys = 54 * r + 183 * g + 19 * b;
+                    int yc = 54 * comp[j] + 183 * comp[j + 1] + 19 * comp[j + 2];
+                    if (lighten ? ys > yc : ys < yc) {
+                        comp[j] = (char) r;
+                        comp[j + 1] = (char) g;
+                        comp[j + 2] = (char) b;
+                    }
                 }
                 break;
-            case DARKEN:
-                for (int i = 0, j = 0; i < count; i++, j += 3) {
-                    int p = argb[i];
-                    int r = lin[(p >> 16) & 0xFF], g = lin[(p >> 8) & 0xFF], b = lin[p & 0xFF];
-                    if (r < comp[j]) comp[j] = (char) r;
-                    if (g < comp[j + 1]) comp[j + 1] = (char) g;
-                    if (b < comp[j + 2]) comp[j + 2] = (char) b;
-                }
-                break;
+            }
             default:
                 throw new IllegalArgumentException("blend mode " + mode);
         }

@@ -366,19 +366,25 @@ public final class Stacker {
     }
 
     /**
-     * Writes the current composite as a JPEG to MULTIEXP/, strip by strip (JpegWriter: no full-size Bitmap; the 7 MB
+     * Writes the current composite as a JPEG to MULTIEXP/<mode>/, strip by strip (JpegWriter: no full-size Bitmap; the 7 MB
      * one Bitmap.compress needs did not fit the 24 MB heap, 0.4.0), then clears the stack.
      */
     private void saveJpeg(Stack.Layer[] layers) throws IOException {
         long t0 = SystemClock.elapsedRealtime();
         int w = stack.width(), h = stack.height();
-        File dir = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
+        File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
+        File dir = new File(root, folderFor(layers));
         dir.mkdirs();
+        // numbers are unique across all mode folders (and the 0.4.x files directly in MULTIEXP/)
+        String[] folders = { "", "FILM", "AVERAGE", "LIGHTEN", "DARKEN", "MIXED" };
         File file = null;
         for (int i = 1; i < 100000 && file == null; i++) {
-            File f = new File(dir, CardNames.path("", i).replace("DSC", "MEX") + ".JPG");
-            if (!f.exists())
-                file = f;
+            String name = CardNames.path("", i).replace("DSC", "MEX") + ".JPG";
+            boolean taken = false;
+            for (String f : folders)
+                taken |= new File(new File(root, f), name).exists();
+            if (!taken)
+                file = new File(dir, name);
         }
         if (file == null)
             throw new IOException("no free file name in " + dir);
@@ -427,6 +433,14 @@ public final class Stacker {
                     listener.onSaved(saved);
             }
         });
+    }
+
+    /** MULTIEXP/ subfolder (8.3) of a saved stack: its blend mode, or MIXED if its layers use more than one. */
+    static String folderFor(Stack.Layer[] layers) {
+        for (Stack.Layer l : layers)
+            if (l.mode != layers[0].mode)
+                return "MIXED";
+        return Blend.NAMES[layers[0].mode].toUpperCase();
     }
 
     // ---------------------------------------------------------------- shared

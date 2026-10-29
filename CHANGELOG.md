@@ -1,5 +1,11 @@
 # MultiExpo changelog
 
+## 0.4.4 – Lighten/Darken by whole pixel, saves sorted by mode
+- User, on MEX00005/6: Lighten and Darken "look weird with the colours". Per-channel comparison mixed channels of
+  different shots (blue mat + orange desk -> magenta in Lighten, green in Darken). Now the whole pixel with the
+  higher / lower linear luminance (Rec. 709) is kept; a comparison sheet of the user's shots showed real colours only.
+- Saved stacks go to MULTIEXP/FILM, AVERAGE, LIGHTEN, DARKEN or MIXED; numbers stay unique across the folders.
+
 ## 0.4.3 – milestone 4: delete the whole stack – camera-tested 2026-10-29
 - Camera test: stacks of 2-10 layers in all four modes saved (MEX00003-7). Recomputed on the PC from the source
   shots' previews with the same maths: 46-48.5 dB PSNR, mean difference 0.7 levels (JPEG noise). Film shoulder: values
