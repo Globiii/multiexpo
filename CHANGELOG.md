@@ -1,5 +1,16 @@
 # MultiExpo changelog
 
+## 0.7.5 – grid fills the width, C1 opens it, placeholders for saves
+- User, on 0.7.4: works; use the space left and right; C1 should open the viewer; show the stacks being saved and
+  waiting too.
+- Five columns on the 16:9 rear panel, four in the finder; spare width goes into the gaps, so the previews reach the
+  edges (they were 4 columns everywhere, with wide black margins on the panel). Slightly larger previews too.
+- C1 (scan code 622, `ISV_KEY_CUSTOM1`; from Recipe Lab's table, not yet seen on the a6500) opens the grid from the
+  shooting screen and closes it again.
+- The stack being saved and the ones waiting come first as placeholders: "SAVING 35%" with a progress bar that
+  follows the save, "IN QUEUE", mode, date and layers. When a save finishes, the grid reloads and the placeholder
+  becomes the picture. OK on a placeholder says it is still being saved; the full-screen view skips them.
+
 ## 0.7.4 – saved stacks as a grid, ordered by time
 - User: the saved stacks are not always in order; some get a "wrong number". Cause: a save took the lowest free
   MEXnnnnn number, so after a stack was deleted on the PC the next save reused its number, and the viewer (sorted by

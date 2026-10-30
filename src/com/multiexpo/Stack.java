@@ -140,6 +140,11 @@ public final class Stack {
         return jobs.isEmpty() ? null : jobs.get(0);
     }
 
+    /** The waiting saves, the one being saved first (for the grid's placeholders). */
+    public synchronized SaveJob[] jobs() {
+        return jobs.toArray(new SaveJob[jobs.size()]);
+    }
+
     public synchronized int jobCount() {
         return jobs.size();
     }

@@ -25,20 +25,40 @@ final class SavedStacks {
 
     private static final String[] FOLDERS = { "FILM", "AVERAGE", "LIGHTEN", "DARKEN", "MIXED", "" };
 
-    /** One saved stack. */
+    static final int SAVED = 0, SAVING = 1, QUEUED = 2;
+
+    /** One saved stack, or a placeholder for one being saved or waiting to be saved. */
     static final class Entry implements StackGrid.Dated {
+        /** The saved JPEG; for a placeholder the first layer's shot (may be null). */
         final File jpg;
         final int number;
         /** EXIF date of the first shot, or null. */
         final String date;
         /** Number of layers, or 0 if unknown. */
         final int layers;
+        /** SAVED, SAVING or QUEUED */
+        final int state;
+        /** FILM, AVERAGE, LIGHTEN, DARKEN, MIXED, or MULTIEXP for the 0.4.x saves */
+        final String folder;
+        /** For a placeholder: the save job's id. */
+        final int jobId;
 
         Entry(File jpg, int number, String date, int layers) {
+            this(jpg, number, date, layers, SAVED, jpg.getParentFile().getName(), 0);
+        }
+
+        Entry(File jpg, int number, String date, int layers, int state, String folder, int jobId) {
             this.jpg = jpg;
             this.number = number;
             this.date = date;
             this.layers = layers;
+            this.state = state;
+            this.folder = folder;
+            this.jobId = jobId;
+        }
+
+        boolean saved() {
+            return state == SAVED;
         }
 
         public String date() { return date; }
@@ -47,12 +67,15 @@ final class SavedStacks {
 
         /** "Film", "Mixed", ... from the folder; "Low resolution" for the 0.4.x saves in MULTIEXP/ itself. */
         String mode() {
-            String folder = jpg.getParentFile().getName();
             return folder.equals("MULTIEXP") ? "Low resolution" : folder.charAt(0) + folder.substring(1).toLowerCase();
         }
 
-        /** "MEX00012" */
+        /** "MEX00012", or "Saving" / "In queue" for a placeholder */
         String name() {
+            if (state == SAVING)
+                return "Saving";
+            if (state == QUEUED)
+                return "In queue";
             return jpg.getName().substring(0, jpg.getName().length() - 4);
         }
 
@@ -62,6 +85,32 @@ final class SavedStacks {
             return (layers > 0 ? layers + (layers == 1 ? " layer" : " layers") + "  ·  " : "") + mode()
                     + (d.length() > 0 ? "  ·  " + d : "");
         }
+    }
+
+    /**
+     * The stacks still to be saved (first: the one being saved), newest first, then all saved stacks, newest first.
+     * Reads every stack record: call it off the main thread.
+     */
+    static List<Entry> list(Stack.SaveJob[] jobs) {
+        List<Entry> saved = list();
+        ArrayList<Entry> all = new ArrayList<Entry>();
+        for (int k = jobs.length - 1; k >= 0; k--) {
+            Stack.Layer[] ls = jobs[k].layers;
+            File first = ls.length > 0 ? CardImages.jpegFor(ls[0].file) : null;
+            String date = null;
+            if (first != null) {
+                try {
+                    date = new android.media.ExifInterface(first.getPath()).getAttribute(
+                            android.media.ExifInterface.TAG_DATETIME);
+                } catch (Throwable t) {
+                    date = null;
+                }
+            }
+            all.add(new Entry(first, -1, StackGrid.valid(date) ? date : null, ls.length, k == 0 ? SAVING : QUEUED,
+                    ls.length > 0 ? Stack.folderFor(ls) : "MIXED", jobs[k].id));
+        }
+        all.addAll(saved);
+        return all;
     }
 
     /** All saved stacks, newest first. Reads every stack record: call it off the main thread. */

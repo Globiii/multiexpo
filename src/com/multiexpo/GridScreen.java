@@ -14,22 +14,31 @@ import java.util.HashMap;
 import java.util.List;
 
 /**
- * The saved stacks as a grid of previews, newest first (Fn, Saved stacks). The wheel and left/right step through
- * them, up/down a row, OK opens one full-screen (MainActivity handles the keys).
+ * The saved stacks as a grid of previews, newest first (Fn, Saved stacks, or C1). The wheel and left/right step through
+ * them, up/down a row, OK opens one full-screen (MainActivity handles the keys). Stacks still being saved or waiting
+ * to be saved come first, as placeholders with the save's progress.
+ *
+ * Five columns on the 16:9 rear panel, four in the 4:3 finder, so the previews fill the width (0.7.4 had four
+ * everywhere and left wide black margins on the panel).
  *
  * Each preview is decoded from the save's .THM on a worker, scaled to the exact device pixels of its cell and dithered
  * for the 16-bit frame buffer like the ghost (GhostDither at full opacity), then drawn 1:1. Only the visible cells are
  * kept (about 1 MB).
  */
 public class GridScreen extends FilmView {
-    public static final int COLS = 4, ROWS = 3;
-    private static final int TOP = 62, GAP = 14, TEXT_H = 20;
+    public static final int ROWS = 3;
+    private static final int TOP = 58, MARGIN = 16, GAP_H = 12, GAP_V = 8, TEXT_H = 16;
 
     private final Paint band = new Paint();
     private final Paint titleP = Theme.paint(Theme.AMBER, 20, Theme.MONO_BOLD);
     private final Paint infoP = Theme.paint(Theme.CREAM, 16, Theme.MONO);
     private final Paint dateP = Theme.paint(Theme.SAND, 13, Theme.MONO);
     private final Paint emptyP = Theme.paint(Theme.SAND, 18, Theme.SANS_BOLD);
+    private final Paint holdP = Theme.paint(Theme.AMBER, 15, Theme.MONO_BOLD);
+    private final Paint holdSmallP = Theme.paint(Theme.SAND, 13, Theme.MONO);
+    private final Paint barP = new Paint();
+    private final Paint barBackP = new Paint();
+    private final Paint holdBox = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cellP = new Paint();
     private final Paint box = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint exact = new Paint();
@@ -39,6 +48,8 @@ public class GridScreen extends FilmView {
     private final Handler worker;
     private List<SavedStacks.Entry> entries;
     private int selected, firstRow;
+    /** The running save's progress, -1 if none is running right now. */
+    private int savePercent = -1;
     /** Prepared previews by index, each for the device size in its key; and the requests on their way. */
     private final HashMap<Integer, Bitmap> thumbs = new HashMap<Integer, Bitmap>();
     private final HashMap<Integer, String> thumbKeys = new HashMap<Integer, String>();
@@ -57,6 +68,27 @@ public class GridScreen extends FilmView {
         box.setStyle(Paint.Style.STROKE);
         box.setStrokeWidth(3);
         box.setColor(Theme.AMBER);
+        barP.setColor(Theme.AMBER);
+        barBackP.setColor(Theme.BLACK);
+        holdBox.setStyle(Paint.Style.STROKE);
+        holdBox.setStrokeWidth(1);
+        holdBox.setColor(Theme.DUST);
+    }
+
+    /** Columns: five on the 16:9 panel (virtual width ~853), four in the finder (640). */
+    private int cols() {
+        float s = Theme.H_SCALE;
+        int w = getWidth() > 0 ? Math.round(getWidth() / s) : 640;
+        return w >= 760 ? 5 : 4;
+    }
+
+    /** The running save's progress (placeholder of the first stack waiting), -1 when none runs. */
+    public void setProgress(int percent) {
+        if (percent == savePercent)
+            return;
+        savePercent = percent;
+        if (entries != null && !entries.isEmpty() && !entries.get(0).saved())
+            invalidate();
     }
 
     /** Shows the list (null: still loading) with this one selected. */
@@ -64,7 +96,8 @@ public class GridScreen extends FilmView {
         release();
         entries = list;
         selected = list == null || list.isEmpty() ? 0 : Math.max(0, Math.min(list.size() - 1, select));
-        firstRow = StackGrid.firstRow(selected, COLS, ROWS, Math.max(0, selected / COLS - ROWS + 1));
+        int cols = cols();
+        firstRow = StackGrid.firstRow(selected, cols, ROWS, Math.max(0, selected / cols - ROWS + 1));
         invalidate();
     }
 
@@ -80,8 +113,9 @@ public class GridScreen extends FilmView {
     public void move(int dx, int dy) {
         if (entries == null || entries.isEmpty())
             return;
-        selected = StackGrid.move(selected, entries.size(), COLS, dx, dy);
-        int row = StackGrid.firstRow(selected, COLS, ROWS, firstRow);
+        int cols = cols();
+        selected = StackGrid.move(selected, entries.size(), cols, dx, dy);
+        int row = StackGrid.firstRow(selected, cols, ROWS, firstRow);
         if (row != firstRow) {
             firstRow = row;
             dropInvisible();
@@ -107,7 +141,8 @@ public class GridScreen extends FilmView {
     }
 
     private void dropInvisible() {
-        int from = firstRow * COLS, to = from + ROWS * COLS;
+        int cols = cols();
+        int from = firstRow * cols, to = from + ROWS * cols;
         java.util.Iterator<Integer> it = thumbs.keySet().iterator();
         while (it.hasNext()) {
             Integer i = it.next();
@@ -152,41 +187,72 @@ public class GridScreen extends FilmView {
         if (n == 0)
             return;
 
-        // cell size: 3:2 pictures, as large as fits COLS x ROWS between the bands
-        float availH = legendTop - 8 - TOP, availW = w - 2 * 16;
-        float picH = Math.min((availH - (ROWS - 1) * GAP) / ROWS - TEXT_H, ((availW - (COLS - 1) * GAP) / COLS) * 2 / 3);
+        // cell size: 3:2 pictures, as large as fits cols x ROWS between the bands; spare width goes into the gaps
+        int cols = cols();
+        int row = StackGrid.firstRow(selected, cols, ROWS, firstRow);  // the columns change with the display
+        if (row != firstRow) {
+            firstRow = row;
+            dropInvisible();
+        }
+        float availH = legendTop - 8 - TOP, availW = w - 2 * MARGIN;
+        float picH = Math.min((availH - (ROWS - 1) * GAP_V) / ROWS - TEXT_H, (availW - (cols - 1) * GAP_H) / cols * 2 / 3);
         float picW = picH * 3 / 2;
-        float left = (w - (COLS * picW + (COLS - 1) * GAP)) / 2;
+        float gap = (availW - cols * picW) / (cols - 1);
         float s = Theme.H_SCALE;
-        for (int k = 0; k < ROWS * COLS; k++) {
-            int i = firstRow * COLS + k;
+        for (int k = 0; k < ROWS * cols; k++) {
+            int i = firstRow * cols + k;
             if (i >= n)
                 break;
-            float x = left + (k % COLS) * (picW + GAP), y = TOP + (k / COLS) * (picH + TEXT_H + GAP);
-            dev[0] = Math.round(x * s);
-            dev[1] = Math.round(y);
-            dev[2] = Math.round((x + picW) * s) - dev[0];
-            dev[3] = Math.round(y + picH) - dev[1];
-            String key = dev[2] + "x" + dev[3];
-            Bitmap b = thumbs.get(i);
-            if (b != null && key.equals(thumbKeys.get(i))) {
-                c.save();
-                c.scale(1 / s, 1f);  // undo FilmView's squeeze: device pixel for pixel
-                c.drawBitmap(b, dev[0], dev[1], exact);
-                c.restore();
-            } else {
-                c.drawRect(x, y, x + picW, y + picH, cellP);
-                if (!key.equals(pending.get(i)) && dev[2] > 0 && dev[3] > 0)
-                    request(i, entries.get(i), key, dev[2], dev[3]);
-            }
+            float x = MARGIN + (k % cols) * (picW + gap), y = TOP + (k / cols) * (picH + TEXT_H + GAP_V);
             SavedStacks.Entry e = entries.get(i);
+            if (e.saved())
+                drawPreview(c, i, e, x, y, picW, picH, s);
+            else
+                drawPlaceholder(c, e, x, y, picW, picH);
             String d = StackGrid.shortDate(e.date);
             String label = (d.length() > 0 ? d : e.name()) + (e.layers > 0 ? "  x" + e.layers : "");
-            c.drawText(label, x + 2, y + picH + 15, dateP);
+            c.drawText(label, x + 2, y + picH + 13, dateP);
             if (i == selected) {
-                r.set(x - 5, y - 5, x + picW + 5, y + picH + TEXT_H + 1);
+                r.set(x - 4, y - 4, x + picW + 4, y + picH + TEXT_H);
                 c.drawRect(r, box);
             }
+        }
+    }
+
+    private void drawPreview(Canvas c, int i, SavedStacks.Entry e, float x, float y, float picW, float picH, float s) {
+        dev[0] = Math.round(x * s);
+        dev[1] = Math.round(y);
+        dev[2] = Math.round((x + picW) * s) - dev[0];
+        dev[3] = Math.round(y + picH) - dev[1];
+        String key = dev[2] + "x" + dev[3];
+        Bitmap b = thumbs.get(i);
+        if (b != null && key.equals(thumbKeys.get(i))) {
+            c.save();
+            c.scale(1 / s, 1f);  // undo FilmView's squeeze: device pixel for pixel
+            c.drawBitmap(b, dev[0], dev[1], exact);
+            c.restore();
+        } else {
+            c.drawRect(x, y, x + picW, y + picH, cellP);
+            if (!key.equals(pending.get(i)) && dev[2] > 0 && dev[3] > 0)
+                request(i, e, key, dev[2], dev[3]);
+        }
+    }
+
+    /** A stack being saved (with its progress) or waiting to be saved. */
+    private void drawPlaceholder(Canvas c, SavedStacks.Entry e, float x, float y, float picW, float picH) {
+        c.drawRect(x, y, x + picW, y + picH, cellP);
+        r.set(x + 0.5f, y + 0.5f, x + picW - 0.5f, y + picH - 0.5f);
+        c.drawRect(r, holdBox);
+        boolean running = e.state == SavedStacks.SAVING && savePercent >= 0;
+        String t = running ? "SAVING " + savePercent + "%" : e.state == SavedStacks.SAVING ? "SAVING" : "IN QUEUE";
+        float cx = x + picW / 2;
+        c.drawText(t, cx - holdP.measureText(t) / 2, y + picH / 2 - 4, holdP);
+        String m = e.mode();
+        c.drawText(m, cx - holdSmallP.measureText(m) / 2, y + picH / 2 + 14, holdSmallP);
+        if (running) {
+            float bx = x + 10, bw = picW - 20, by = y + picH - 16;
+            c.drawRect(bx, by, bx + bw, by + 6, barBackP);
+            c.drawRect(bx, by, bx + bw * savePercent / 100f, by + 6, barP);
         }
     }
 

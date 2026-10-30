@@ -61,7 +61,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
             "Film darkens each layer for this many layers (M with fixed ISO: by hand)",
             "What each button does, above the info line",
-            "The stacks saved on the card as a grid, newest first (centre: open)" };
+            "The saved stacks as a grid, newest first (centre: open; also the C1 button)" };
     private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_HELP = 3, ROW_SAVED = 4;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
@@ -332,6 +332,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             case ScalarInput.ISV_KEY_FN:
                 if (event.getRepeatCount() == 0)
                     openSettings();
+                return true;
+            case ScalarInput.ISV_KEY_CUSTOM1:  // C1 (622, Recipe Lab's table; stubs: CUSTOM1)
+                if (event.getRepeatCount() == 0)
+                    openViewer();
                 return true;
             case ScalarInput.ISV_KEY_LEFT:
             case ScalarInput.ISV_KEY_RIGHT:
@@ -634,15 +638,22 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         screen = GRID;
         grid.setEntries(null, 0);
         grid.setVisibility(View.VISIBLE);
+        reloadGrid(0);
+    }
+
+    /** Lists the stacks again (saved and still to be saved) on the viewer's worker, then selects this one. */
+    private void reloadGrid(final int select) {
         final int load = ++viewerLoad;
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
-                final java.util.List<SavedStacks.Entry> list = SavedStacks.list();
+                final java.util.List<SavedStacks.Entry> list = SavedStacks.list(stack.jobs());
                 handler.post(new Runnable() {
                     public void run() {
-                        if (load == viewerLoad && screen == GRID)
-                            grid.setEntries(list, 0);
+                        if (load == viewerLoad && screen == GRID) {
+                            grid.setProgress(savePercent);
+                            grid.setEntries(list, select);
+                        }
                     }
                 });
             }
@@ -654,6 +665,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         java.util.List<SavedStacks.Entry> list = grid.entries();
         if (list == null || list.isEmpty())
             return;
+        if (!list.get(grid.selected()).saved()) {
+            showMessage("Still being saved. It opens once it is ready.");
+            return;
+        }
         viewerIndex = grid.selected();
         grid.setVisibility(View.GONE);
         grid.release();
@@ -762,7 +777,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 grid.move(0, scanCode == ScalarInput.ISV_KEY_DOWN ? 1 : -1);
             } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
                 openFullView();
-            } else if (scanCode == ScalarInput.ISV_KEY_FN) {
+            } else if (scanCode == ScalarInput.ISV_KEY_FN || scanCode == ScalarInput.ISV_KEY_CUSTOM1) {
                 closeScreen();
             } else if (scanCode == ScalarInput.ISV_KEY_S1_1 || scanCode == ScalarInput.ISV_KEY_S1_2
                     || scanCode == ScalarInput.ISV_KEY_S2) {
@@ -774,11 +789,18 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (screen == VIEWER) {
             int count = grid.entries() == null ? 0 : grid.entries().size();
             if (dir != 0 && count > 1) {
-                viewerIndex = (viewerIndex + dir + count) % count;
-                loadViewer();
+                // only the saved ones: placeholders of saves in progress have no picture yet
+                int i = viewerIndex;
+                do {
+                    i = (i + dir + count) % count;
+                } while (i != viewerIndex && !grid.entries().get(i).saved());
+                if (i != viewerIndex) {
+                    viewerIndex = i;
+                    loadViewer();
+                }
             } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
                 backToGrid();
-            } else if (scanCode == ScalarInput.ISV_KEY_FN) {
+            } else if (scanCode == ScalarInput.ISV_KEY_FN || scanCode == ScalarInput.ISV_KEY_CUSTOM1) {
                 closeScreen();
             }
             return true;
@@ -826,16 +848,21 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     public void onProgress(int percent) {
         savePercent = percent;
+        grid.setProgress(percent);
         updateInfo();
     }
 
     public void onSaved(File file, int layers) {
+        if (screen == GRID)
+            reloadGrid(grid.selected());  // the placeholder becomes the saved stack
         showMessage("Ready: MULTIEXP/" + file.getParentFile().getName() + "/" + file.getName() + " (" + layers
                 + " layers)", SAVED_MESSAGE_MS);
         updateInfo();
     }
 
     public void onError(String text) {
+        if (screen == GRID)
+            reloadGrid(grid.selected());  // a save given up leaves the queue
         showMessage(text);
         updateInfo();
     }
