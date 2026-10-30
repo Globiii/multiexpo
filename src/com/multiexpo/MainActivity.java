@@ -53,21 +53,21 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int[] OPACITY = { 25, 50, 75 };
     private static final String PREF_BLEND_MODE = "blendMode";
     private static final String PREF_PER_LAYER = "perLayer";
-    private static final String PREF_HELP = "buttonHelp";
     private static final String PREF_FILM_LAYERS = "filmLayers";
-    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Film layers", "Button help",
-            "Saved stacks" };
+    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Film layers", "Saved stacks" };
     private static final String[] SETTING_HINTS = { "The stack so far over live view (up/down: opacity)",
             "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
             "Film darkens each layer for this many layers (M with fixed ISO: by hand)",
-            "What each button does, above the info line",
             "The saved stacks as a grid, newest first (centre: open; also the C1 button)" };
-    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_HELP = 3, ROW_SAVED = 4;
+    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_SAVED = 3;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
-    /** The shooting screen's button legend (Theme.legend: "LR" and "UD" draw arrows). */
+    /**
+     * The shooting screen's buttons, listed in the settings (Theme.legend: "LR" and "UD" draw arrows). The shooting
+     * screen itself shows only "Fn Settings" in its info line (0.7.7: the legend band took too much of live view).
+     */
     private static final String[] SHOOTING_KEYS = { "LR|Blend mode", "UD|Ghost", "OK|Finish", "TRASH|Undo",
-            "Fn|Settings", "C1|Stacks", "C2|Clean view", "MENU|Exit" };
+            "C1|Stacks", "C2|Clean view", "Fn|Settings", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
     private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3, GRID = 4;
@@ -105,7 +105,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int finishChoice;
     /** The finish screen asks before Discard. */
     private boolean confirmDiscard;
-    private boolean helpOn;
     /** C2: only live view, no info line, legend or ghost; C2 again, MENU or any other button brings them back. */
     private boolean clean;
     /** Planned layers for Film's automatic exposure (2..4), 0 for off. */
@@ -177,7 +176,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 + " MB");
         if (stack.jobCount() == 0)
             Stacker.cleanUp(stack, new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK"));
-        helpOn = ghostPrefs.getBoolean(PREF_HELP, true);
         filmLayers = ghostPrefs.getInt(PREF_FILM_LAYERS, 2);
         stacker = new Stacker(stack, this);
         perLayer = ghostPrefs.getBoolean(PREF_PER_LAYER, false);
@@ -421,8 +419,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void renderSettings() {
         settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off", perLayer ? "Per layer" : "At save",
-                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")",
-                helpOn ? "On" : "Off", "Open" }, SETTING_HINTS, settingsRow);
+                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")", "Open" },
+                SETTING_HINTS, settingsRow, SHOOTING_KEYS);
     }
 
     /** Keys while the settings are open. @return true if the key was used (others work as usual, e.g. shutter) */
@@ -453,10 +451,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                     ghostPrefs.edit().putInt(PREF_FILM_LAYERS, filmLayers).commit();
                     Logger.i("film layers " + (filmLayers == 0 ? "off" : String.valueOf(filmLayers)));
                     applyFilmExposure();
-                } else if (settingsRow == ROW_HELP) {
-                    helpOn = !helpOn;
-                    ghostPrefs.edit().putBoolean(PREF_HELP, helpOn).commit();
-                    updateInfo();
                 } else {
                     openViewer();
                     return true;
@@ -961,7 +955,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (on == clean)
             return;
         clean = on;
-        hud.setVisibility(on ? View.GONE : View.VISIBLE);
+        // GONE left the camera showing the old frame (0.7.6): it seems to show a frame only when something is drawn.
+        // So the info line stays and draws a single nearly transparent pixel instead.
+        hud.setClean(on);
         if (on)
             message.setVisibility(View.GONE);
         applyGhost();
@@ -1092,15 +1088,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             return;  // onCreate: the ghost is set up before the info line exists
         if (camera != null)
             hud.set(camera.modeLabel(), camera.shutterText(), camera.apertureText(), camera.isoText(),
-                    status());
+                    status(true), status(false));
         else
-            hud.set("", "", "", "", status());
+            hud.set("", "", "", "", status(true), status(false));
         hud.setSave(saveStatus(), stack != null && stack.jobCount() > 0 ? Math.max(0, savePercent) : -1);
-        hud.setLegend(helpOn ? SHOOTING_KEYS : null);
         keepAwake(resumed && stack != null && stack.jobCount() > 0);
     }
 
-    private String status() {
+    /** @param full false: the short form, for when the info line is too narrow (the finder) */
+    private String status(boolean full) {
         int layers = stack == null ? 0 : stack.size() + awaitingFile.size();
         StringBuilder s = new StringBuilder();
         s.append(layers == 1 ? "1 layer" : layers + " layers");
@@ -1109,8 +1105,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         s.append("  ·  ").append(Blend.NAMES[blendMode]);
         if (blendMode == Blend.FILM && filmLayers > 0)
             s.append(" ").append(Blend.filmHint(filmLayers - 1))
-                    .append(camera != null && camera.manualExposure() ? " by hand" : " auto");
-        s.append("  ·  ghost ").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
+                    .append(!full ? "" : camera != null && camera.manualExposure() ? " by hand" : " auto");
+        s.append("  ·  ").append(full ? "ghost " : "").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
         return s.toString();
     }
 

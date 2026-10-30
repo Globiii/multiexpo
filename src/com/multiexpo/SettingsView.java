@@ -8,6 +8,7 @@ import android.graphics.RectF;
 /**
  * The Fn settings, a screen of its own: one line per setting, the chosen line highlighted, its value between arrows.
  * Up/down choose the line, left/right change the value, Fn (or centre) closes (MainActivity handles the keys).
+ * Below the settings: what each button does on the shooting screen (0.7.7: moved here from a band over live view).
  */
 public class SettingsView extends FilmView {
     private final Paint scrim = new Paint();
@@ -18,7 +19,8 @@ public class SettingsView extends FilmView {
     private final Paint hint = Theme.paint(Theme.DUST, 14, Theme.MONO);
     private final RectF r = new RectF();
 
-    private String[] labels = new String[0], values = new String[0], hints = new String[0];
+    private final Paint section = Theme.paint(Theme.AMBER, 15, Theme.MONO_BOLD);
+    private String[] labels = new String[0], values = new String[0], hints = new String[0], buttons = new String[0];
     private int selected;
 
     public SettingsView(Context context) {
@@ -29,8 +31,12 @@ public class SettingsView extends FilmView {
         box.setColor(Theme.AMBER);
     }
 
-    /** @param hints one short explanation per line, shown under the chosen line */
-    public void set(String[] labels, String[] values, String[] hints, int selected) {
+    /**
+     * @param hints one short explanation per line, shown under the chosen line
+     * @param buttons the shooting screen's buttons ("KEY|What it does"), listed below the settings
+     */
+    public void set(String[] labels, String[] values, String[] hints, int selected, String[] buttons) {
+        this.buttons = buttons;
         this.labels = labels;
         this.values = values;
         this.hints = hints;
@@ -45,7 +51,7 @@ public class SettingsView extends FilmView {
         c.drawColor(Theme.BLACK);
         c.drawRect(0, 0, w, 54, scrim);
         c.drawText("SETTINGS", 24, 34, title);
-        float left = 24, right = w - 24, lineH = 64, top = 74;
+        float left = 24, right = w - 24, lineH = 56, top = 66;
         for (int i = 0; i < labels.length; i++) {
             float y = top + i * lineH;
             if (i == selected) {
@@ -62,6 +68,9 @@ public class SettingsView extends FilmView {
                 c.drawText(hints[i], left + 16, y + 49, hint);
             }
         }
+        float y = top + labels.length * lineH + 22;
+        c.drawText("BUTTONS WHILE SHOOTING", left, y, section);
+        Theme.legend(c, left, right, y + 30, buttons);
         c.drawRect(0, h - Theme.LEGEND_LINE - 12, w, h, scrim);
         Theme.legendAtBottom(c, 16, w - 16, h - 8, "UD|Choose", "LR|Change", "Fn|Close", "MENU|Back");
     }

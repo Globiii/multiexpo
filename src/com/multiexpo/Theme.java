@@ -175,6 +175,19 @@ public final class Theme {
         return lines;
     }
 
+    /** Width of a one-line legend (no wrapping). */
+    public static float legendWidth(String... items) {
+        float w = 0;
+        for (String item : items) {
+            int bar = item.indexOf('|');
+            String key = bar < 0 ? item : item.substring(0, bar);
+            String action = bar < 0 ? "" : item.substring(bar + 1);
+            boolean arrows = key.equals("LR") || key.equals("UD");
+            w += (arrows ? 30 : LEGEND_KEY.measureText(key) + 12) + 8 + LEGEND_TEXT.measureText(action) + 22;
+        }
+        return Math.max(0, w - 22);
+    }
+
     /** The legend with its last line's baseline at bottom (it grows upwards when it wraps). */
     public static void legendAtBottom(Canvas c, float left, float right, float bottom, String... items) {
         int lines = legend(null, left, right, 0, items);
