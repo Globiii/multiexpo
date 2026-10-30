@@ -55,10 +55,13 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final String PREF_PER_LAYER = "perLayer";
     private static final String PREF_FILM_LAYERS = "filmLayers";
     private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Film layers", "Saved stacks" };
-    private static final String[] SETTING_HINTS = { "The stack so far over live view (up/down: opacity)",
-            "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
-            "Film darkens each layer for this many layers (M with fixed ISO: by hand)",
-            "The saved stacks as a grid, newest first (centre: open; also the C1 button)" };
+    private static final String[] SETTING_HINTS = {
+            "The stack so far, see-through over live view. Up/down on the shooting screen set how strong.",
+            "At save: the full-size picture is made when you save. Per layer: after every shot instead "
+                    + "(about a minute each, up to 450 MB on the card).",
+            "Film darkens each layer so this many layers add up to one normal exposure. In M with a fixed "
+                    + "ISO, set it yourself.",
+            "Your saved stacks as a grid, newest first. Centre opens it here, C1 while shooting." };
     private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_SAVED = 3;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };

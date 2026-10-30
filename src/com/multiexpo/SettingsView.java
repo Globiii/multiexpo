@@ -16,7 +16,8 @@ public class SettingsView extends FilmView {
     private final Paint title = Theme.paint(Theme.AMBER, 18, Theme.MONO_BOLD);
     private final Paint label = Theme.paint(Theme.SAND, 19, Theme.SANS_BOLD);
     private final Paint value = Theme.paint(Theme.CREAM, 19, Theme.MONO_BOLD);
-    private final Paint hint = Theme.paint(Theme.DUST, 14, Theme.MONO);
+    private final Paint hint = Theme.paint(Theme.SAND, 15, android.graphics.Typeface.SANS_SERIF);
+    private final Paint rule = new Paint();
     private final RectF r = new RectF();
 
     private final Paint section = Theme.paint(Theme.AMBER, 15, Theme.MONO_BOLD);
@@ -29,6 +30,7 @@ public class SettingsView extends FilmView {
         box.setStyle(Paint.Style.STROKE);
         box.setStrokeWidth(2);
         box.setColor(Theme.AMBER);
+        rule.setColor(Theme.PERF);
     }
 
     /**
@@ -51,28 +53,65 @@ public class SettingsView extends FilmView {
         c.drawColor(Theme.BLACK);
         c.drawRect(0, 0, w, 54, scrim);
         c.drawText("SETTINGS", 24, 34, title);
-        float left = 24, right = w - 24, lineH = 56, top = 66;
+        float left = 24, right = w - 24, lineH = 46, top = 64;
         for (int i = 0; i < labels.length; i++) {
             float y = top + i * lineH;
             if (i == selected) {
-                r.set(left, y, right, y + lineH - 8);
+                r.set(left, y, right, y + lineH - 6);
                 c.drawRect(r, box);
             }
-            c.drawText(labels[i], left + 16, y + 30, label);
+            c.drawText(labels[i], left + 16, y + 27, label);
             String v = values[i];
             float vx = right - 34 - value.measureText(v);
-            c.drawText(v, vx, y + 30, value);
+            c.drawText(v, vx, y + 27, value);
             if (i == selected) {
-                arrow(c, vx - 16, y + 24, -1);
-                arrow(c, right - 20, y + 24, +1);
-                c.drawText(hints[i], left + 16, y + 49, hint);
+                arrow(c, vx - 16, y + 21, -1);
+                arrow(c, right - 20, y + 21, +1);
             }
         }
-        float y = top + labels.length * lineH + 22;
-        c.drawText("BUTTONS WHILE SHOOTING", left, y, section);
-        Theme.legend(c, left, right, y + 30, buttons);
+
+        // the chosen setting's explanation, wrapped, in its own place under the list (0.7.7 cut it off in the row)
+        float y = top + labels.length * lineH + 18;
+        if (selected < hints.length) {
+            int lines = 0;
+            for (String line : wrap(hints[selected], right - left - 16, hint)) {
+                if (lines++ == 2)
+                    break;
+                c.drawText(line, left + 16, y, hint);
+                y += 20;
+            }
+        }
+
+        // what each button does while shooting: equal columns, the block centred
+        float sy = top + labels.length * lineH + 70;
+        c.drawRect(left, sy - 22, right, sy - 21, rule);
+        c.drawText("BUTTONS WHILE SHOOTING", left, sy, section);
+        Theme.legendGrid(c, left, right, sy + 32, buttons);
+
         c.drawRect(0, h - Theme.LEGEND_LINE - 12, w, h, scrim);
         Theme.legendAtBottom(c, 16, w - 16, h - 8, "UD|Choose", "LR|Change", "Fn|Close", "MENU|Back");
+    }
+
+    /** Words onto lines no wider than width. */
+    private static java.util.List<String> wrap(String text, float width, Paint p) {
+        java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.split(" ")) {
+            if (word.length() == 0)
+                continue;
+            String tryLine = line.length() == 0 ? word : line + " " + word;
+            if (line.length() > 0 && p.measureText(tryLine) > width) {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            } else {
+                line.setLength(0);
+                line.append(tryLine);
+            }
+        }
+        if (line.length() > 0)
+            lines.add(line.toString());
+        return lines;
     }
 
     /** A small filled triangle pointing left (dir -1) or right (+1), drawn: no font glyphs needed. */

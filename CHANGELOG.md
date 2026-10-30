@@ -1,5 +1,12 @@
 # MultiExpo changelog
 
+## 0.7.8 – cleaner settings
+- User, on 0.7.7: the descriptions are cut off; the button list should be even and centred.
+- The chosen setting's description now has its own place under the list, wrapped onto up to two lines (it was one
+  line inside the row, cut off at the edge), with shorter, plainer texts. Rows a little tighter.
+- "Buttons while shooting" as a grid: every column as wide as the widest item, equal gaps, the block centred
+  (`Theme.legendGrid`; four columns, two only if four cannot fit even with small gaps). A thin rule above it.
+
 ## 0.7.7 – buttons listed in the settings, clean view fixed (try 2)
 - 0.7.6 camera test: C2 arrives (623) and the log shows the clean view switching on and off with every press, but
   the screen did not change; a second press made it flicker. Hiding the info line (GONE) left the camera showing the

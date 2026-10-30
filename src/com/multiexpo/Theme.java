@@ -175,6 +175,30 @@ public final class Theme {
         return lines;
     }
 
+    /**
+     * The legend as a grid: every column as wide as the widest item, the same gap between columns, the whole block
+     * centred between left and right. Four columns if they fit, else two; rows LEGEND_LINE apart.
+     * @return the number of rows
+     */
+    public static int legendGrid(Canvas c, float left, float right, float baseline, String... items) {
+        float itemW = 0;
+        for (String item : items)
+            itemW = Math.max(itemW, legendWidth(item));
+        // four columns, the gap shrinking from 28 down to 8 before falling back to two (the finder is narrower)
+        int cols = 4;
+        float gap = Math.min(28, (right - left - cols * itemW) / (cols - 1));
+        if (gap < 8) {
+            cols = 2;
+            gap = Math.min(28, right - left - cols * itemW);
+        }
+        float blockW = cols * itemW + (cols - 1) * gap;
+        float x0 = left + (right - left - blockW) / 2;
+        int rows = (items.length + cols - 1) / cols;
+        for (int i = 0; i < items.length; i++)
+            legend(c, x0 + (i % cols) * (itemW + gap), right, baseline + (i / cols) * LEGEND_LINE, items[i]);
+        return rows;
+    }
+
     /** Width of a one-line legend (no wrapping). */
     public static float legendWidth(String... items) {
         float w = 0;
