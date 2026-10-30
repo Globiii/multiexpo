@@ -61,7 +61,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "At save: rendered when saved.  Per layer: after each shot (~1 min, 450 MB)",
             "Film darkens each layer for this many layers (M with fixed ISO: by hand)",
             "What each button does, above the info line",
-            "View the stacks saved on the card (left/right or centre: open)" };
+            "The stacks saved on the card as a grid, newest first (centre: open)" };
     private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_HELP = 3, ROW_SAVED = 4;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
@@ -70,7 +70,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "Fn|Settings", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
-    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3;
+    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3, GRID = 4;
     private static final String[] FINISH_OPTIONS = { "Save", "Keep shooting", "Discard" };
     private static final int SAVED_MESSAGE_MS = 8000;
     /** The auto power-off hold is renewed this often while saving (Recipe Lab: every minute). */
@@ -98,7 +98,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int blendMode;
     /** Undo is one step: after an undo, the next one needs a new layer first. */
     private boolean justUndone;
-    /** What is in front: live view (SHOOTING), the picture screen as FINISH or VIEWER, or the mode chooser. */
+    /** What is in front: live view (SHOOTING), the picture screen as FINISH or VIEWER, the mode chooser, the grid. */
     private int screen = SHOOTING;
     private PictureScreen picture;
     private ModeChooser modes;
@@ -108,7 +108,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private boolean helpOn;
     /** Planned layers for Film's automatic exposure (2..4), 0 for off. */
     private int filmLayers;
-    private java.util.List<File> viewerFiles;
+    /** The saved stacks as a grid (GRID); OK opens one full-screen in the picture screen (VIEWER). */
+    private GridScreen grid;
     private int viewerIndex, viewerLoad;
     private android.os.HandlerThread viewerThread;
     private Handler viewerWorker;
@@ -199,6 +200,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         modes.setVisibility(View.GONE);
         root.addView(modes, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+        grid = new GridScreen(this);
+        grid.setVisibility(View.GONE);
+        root.addView(grid, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
         viewerThread = new android.os.HandlerThread("MultiExpoViewer");
         viewerThread.start();
         viewerWorker = new Handler(viewerThread.getLooper());
@@ -228,6 +233,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         ghost.close();
         picture.close();
         modes.close();
+        grid.close();
         viewerThread.quit();
         super.onDestroy();
     }
@@ -619,30 +625,64 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         modes.setVisibility(View.VISIBLE);
     }
 
-    /** Fn, Saved stacks: the composites on the card, newest first. */
+    /**
+     * Fn, Saved stacks: the composites on the card as a grid, newest first by the time the first shot was taken
+     * (0.7.4: by number they came out of order once a deleted save's number was reused).
+     */
     private void openViewer() {
         settings.setVisibility(View.GONE);
-        viewerFiles = SavedStacks.list();
-        if (viewerFiles.isEmpty()) {
-            showMessage("No saved stacks on the card yet.");
+        screen = GRID;
+        grid.setEntries(null, 0);
+        grid.setVisibility(View.VISIBLE);
+        final int load = ++viewerLoad;
+        viewerWorker.removeCallbacksAndMessages(null);
+        viewerWorker.post(new Runnable() {
+            public void run() {
+                final java.util.List<SavedStacks.Entry> list = SavedStacks.list();
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (load == viewerLoad && screen == GRID)
+                            grid.setEntries(list, 0);
+                    }
+                });
+            }
+        });
+    }
+
+    /** OK in the grid: the selected stack full-screen; left/right browse in the grid's order. */
+    private void openFullView() {
+        java.util.List<SavedStacks.Entry> list = grid.entries();
+        if (list == null || list.isEmpty())
             return;
-        }
-        viewerIndex = 0;
+        viewerIndex = grid.selected();
+        grid.setVisibility(View.GONE);
+        grid.release();
         show(VIEWER);
         loadViewer();
     }
 
-    private void loadViewer() {
-        final File f = viewerFiles.get(viewerIndex);
-        final int load = ++viewerLoad;
-        final String title = f.getName() + "   " + (viewerIndex + 1) + " / " + viewerFiles.size();
+    /** OK or MENU in the full-screen view: back to the grid, on the stack shown last. */
+    private void backToGrid() {
+        viewerLoad++;  // a picture still loading is dropped
+        picture.setVisibility(View.GONE);
         picture.setPicture(null);
-        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Back", "MENU|Back");
+        screen = GRID;
+        grid.setEntries(grid.entries(), viewerIndex);
+        grid.setVisibility(View.VISIBLE);
+    }
+
+    private void loadViewer() {
+        final java.util.List<SavedStacks.Entry> list = grid.entries();
+        final SavedStacks.Entry e = list.get(viewerIndex);
+        final int load = ++viewerLoad;
+        final String title = e.name() + "   " + (viewerIndex + 1) + " / " + list.size();
+        final String info = "MULTIEXP/" + e.jpg.getParentFile().getName() + "  ·  " + e.describe();
+        picture.setPicture(null);
+        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "MENU|Grid");
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
-                final Bitmap b = SavedStacks.load(f);
-                final String info = "MULTIEXP/" + f.getParentFile().getName() + "  ·  " + SavedStacks.describe(f);
+                final Bitmap b = SavedStacks.load(e.jpg);
                 handler.post(new Runnable() {
                     public void run() {
                         if (load != viewerLoad || screen != VIEWER) {
@@ -652,7 +692,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                         }
                         picture.setPicture(b);
                         picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
-                                "LR|Browse", "OK|Back", "MENU|Back");
+                                "LR|Browse", "OK|Grid", "MENU|Grid");
                     }
                 });
             }
@@ -675,6 +715,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             modes.release();
             return;
         }
+        grid.setVisibility(View.GONE);
+        grid.release();
         screen = SHOOTING;
         viewerLoad++;  // a picture still loading is dropped
         picture.setVisibility(View.GONE);
@@ -713,11 +755,30 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             }
             return true;
         }
+        if (screen == GRID) {
+            if (dir != 0) {
+                grid.move(dir, 0);
+            } else if (scanCode == ScalarInput.ISV_KEY_UP || scanCode == ScalarInput.ISV_KEY_DOWN) {
+                grid.move(0, scanCode == ScalarInput.ISV_KEY_DOWN ? 1 : -1);
+            } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
+                openFullView();
+            } else if (scanCode == ScalarInput.ISV_KEY_FN) {
+                closeScreen();
+            } else if (scanCode == ScalarInput.ISV_KEY_S1_1 || scanCode == ScalarInput.ISV_KEY_S1_2
+                    || scanCode == ScalarInput.ISV_KEY_S2) {
+                closeScreen();
+                return false;  // back to shooting at once
+            }
+            return true;
+        }
         if (screen == VIEWER) {
-            if (dir != 0 && viewerFiles.size() > 1) {
-                viewerIndex = (viewerIndex + dir + viewerFiles.size()) % viewerFiles.size();
+            int count = grid.entries() == null ? 0 : grid.entries().size();
+            if (dir != 0 && count > 1) {
+                viewerIndex = (viewerIndex + dir + count) % count;
                 loadViewer();
-            } else if (scanCode == ScalarInput.ISV_KEY_ENTER || scanCode == ScalarInput.ISV_KEY_FN) {
+            } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
+                backToGrid();
+            } else if (scanCode == ScalarInput.ISV_KEY_FN) {
                 closeScreen();
             }
             return true;
@@ -789,6 +850,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 confirmDiscard = false;
                 finishChoice = 2;
                 renderFinish();
+            } else if (screen == VIEWER) {
+                backToGrid();
             } else {
                 closeScreen();
             }

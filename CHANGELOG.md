@@ -1,5 +1,17 @@
 # MultiExpo changelog
 
+## 0.7.4 – saved stacks as a grid, ordered by time
+- User: the saved stacks are not always in order; some get a "wrong number". Cause: a save took the lowest free
+  MEXnnnnn number, so after a stack was deleted on the PC the next save reused its number, and the viewer (sorted by
+  number) showed it among the old ones. Now a save takes the highest number in use + 1.
+- Fn, Saved stacks opens a grid (`GridScreen`): 4 x 3 previews from the .THM files, dithered for the 16-bit frame
+  buffer like the ghost, with date and layer count under each; the selected one's details on top. Wheel/left/right
+  step, up/down a row, OK opens it full-screen (left/right browse in the same order, OK/MENU back to the grid), MENU
+  or a half press back to shooting.
+- Order: newest first by the time the first shot was taken (stack record, or the save's EXIF), not by number and not
+  by file time (the camera's clock is never set). 0.4.x saves without a date come last. `StackGrid` (pure Java,
+  tested): order, numbering, dates, grid moves.
+
 ## 0.7.3 – simpler icon
 - User: simpler, in the flat style of AnalogSim's icon, and recognisably "multiple exposure". Two profiles offset in
   teal and amber, their overlap light cream (light adding up), on a dark rounded square; readable at 48 px. No photo

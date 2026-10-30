@@ -609,18 +609,24 @@ public final class Stacker {
         }
     }
 
-    /** A MEXnnnnn.JPG name in dir whose number no mode folder (nor MULTIEXP/ itself, 0.4.x) uses yet. */
+    /**
+     * A MEXnnnnn.JPG name in dir, one number higher than any save in the mode folders (or MULTIEXP/ itself, 0.4.x).
+     * Up to 0.7.3 this was the lowest free number, so after a deletion a new save filled the gap and looked older
+     * than it was in the viewer. A .TMP counts too, so a save never reuses the number of one being written.
+     */
     private static File freeName(File root, File dir) throws IOException {
         String[] folders = { "", "FILM", "AVERAGE", "LIGHTEN", "DARKEN", "MIXED" };
-        for (int i = 1; i < 100000; i++) {
-            String name = CardNames.path("", i).replace("DSC", "MEX") + ".JPG";
-            boolean taken = false;
-            for (String f : folders)
-                taken |= new File(new File(root, f), name).exists();
-            if (!taken)
-                return new File(dir, name);
+        int highest = 0;
+        for (String f : folders) {
+            String[] names = new File(root, f).list();
+            for (int i = 0; names != null && i < names.length; i++)
+                if (names[i].endsWith(".JPG") || names[i].endsWith(".TMP"))
+                    highest = Math.max(highest, StackGrid.number(names[i]));
         }
-        throw new IOException("no free file name in " + root);
+        int n = StackGrid.nextNumber(highest);
+        if (n > 99999)
+            throw new IOException("no free file name in " + root);
+        return new File(dir, StackGrid.name(n));
     }
 
     // ---------------------------------------------------------------- shared
