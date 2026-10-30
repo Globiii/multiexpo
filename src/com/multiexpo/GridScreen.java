@@ -176,7 +176,7 @@ public class GridScreen extends FilmView {
         int legendTop = h - Theme.LEGEND_LINE - 12;
         c.drawRect(0, legendTop, w, h, band);
         if (n > 0)
-            Theme.legendAtBottom(c, 16, w - 16, h - 8, "LR|Browse", "UD|Row", "OK|Open", "MENU|Back");
+            Theme.legendAtBottom(c, 16, w - 16, h - 8, "LR|Browse", "UD|Row", "OK|Open", "C1|Close", "MENU|Back");
         else
             Theme.legendAtBottom(c, 16, w - 16, h - 8, "MENU|Back");
         if (entries != null && n == 0) {

@@ -1,5 +1,14 @@
 # MultiExpo changelog
 
+## 0.7.6 – C1/C2 in the legend, clean view
+- User, on 0.7.5: works; show the button in the legend; C2 should hide the UI and show only live view.
+- Shooting legend: "C1 Stacks" and "C2 Clean view" (it wraps onto a second line where needed); the grid and the
+  full-screen view list "C1 Close".
+- C2 (scan code 623, `ISV_KEY_CUSTOM2`, from Recipe Lab's table) toggles the clean view: no info line, legend, save
+  band or ghost, only live view. Shutter, half press and the dials keep it clean (shooting works as usual); C2 again,
+  MENU (which then does not exit) or any other button that shows something brings the screen back. The "Ready"
+  message after a save is skipped while clean; errors still show. Every start begins with the normal view.
+
 ## 0.7.5 – grid fills the width, C1 opens it, placeholders for saves
 - User, on 0.7.4: works; use the space left and right; C1 should open the viewer; show the stacks being saved and
   waiting too.

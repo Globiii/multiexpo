@@ -67,7 +67,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
     /** The shooting screen's button legend (Theme.legend: "LR" and "UD" draw arrows). */
     private static final String[] SHOOTING_KEYS = { "LR|Blend mode", "UD|Ghost", "OK|Finish", "TRASH|Undo",
-            "Fn|Settings", "MENU|Exit" };
+            "Fn|Settings", "C1|Stacks", "C2|Clean view", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
     private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3, GRID = 4;
@@ -106,6 +106,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** The finish screen asks before Discard. */
     private boolean confirmDiscard;
     private boolean helpOn;
+    /** C2: only live view, no info line, legend or ghost; C2 again, MENU or any other button brings them back. */
+    private boolean clean;
     /** Planned layers for Film's automatic exposure (2..4), 0 for off. */
     private int filmLayers;
     /** The saved stacks as a grid (GRID); OK opens one full-screen in the picture screen (VIEWER). */
@@ -259,6 +261,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             camera = null;
         }
         leaving = false;
+        setClean(false);
         resumed = true;
         stacker.setPaused(false);
         updateInfo();
@@ -293,10 +296,16 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 return true;
         } else if (settings.getVisibility() == View.VISIBLE && event.getRepeatCount() == 0 && settingsKey(scanCode)) {
             return true;
+        } else if (clean && event.getRepeatCount() == 0 && endsCleanView(scanCode)) {
+            setClean(false);  // and the key does what it always does
         }
         if (camera == null)
             return false;
         switch (scanCode) {
+            case ScalarInput.ISV_KEY_CUSTOM2:  // C2 (623, Recipe Lab's table; stubs: CUSTOM2)
+                if (event.getRepeatCount() == 0)
+                    setClean(!clean);
+                return true;
             case ScalarInput.ISV_KEY_S1_1:
                 if (event.getRepeatCount() == 0)
                     camera.focus(true);
@@ -693,7 +702,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         final String title = e.name() + "   " + (viewerIndex + 1) + " / " + list.size();
         final String info = "MULTIEXP/" + e.jpg.getParentFile().getName() + "  ·  " + e.describe();
         picture.setPicture(null);
-        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "MENU|Grid");
+        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "C1|Close", "MENU|Grid");
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
@@ -707,7 +716,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                         }
                         picture.setPicture(b);
                         picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
-                                "LR|Browse", "OK|Grid", "MENU|Grid");
+                                "LR|Browse", "OK|Grid", "C1|Close", "MENU|Grid");
                     }
                 });
             }
@@ -855,8 +864,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     public void onSaved(File file, int layers) {
         if (screen == GRID)
             reloadGrid(grid.selected());  // the placeholder becomes the saved stack
-        showMessage("Ready: MULTIEXP/" + file.getParentFile().getName() + "/" + file.getName() + " (" + layers
-                + " layers)", SAVED_MESSAGE_MS);
+        if (!clean)  // the clean view stays clean; errors still show
+            showMessage("Ready: MULTIEXP/" + file.getParentFile().getName() + "/" + file.getName() + " (" + layers
+                    + " layers)", SAVED_MESSAGE_MS);
         updateInfo();
     }
 
@@ -886,6 +896,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         if (settings.getVisibility() == View.VISIBLE) {
             settings.setVisibility(View.GONE);
+            return;
+        }
+        if (clean) {
+            setClean(false);  // MENU first brings the screen back; a second MENU leaves
             return;
         }
         if (stack.jobCount() > 0 && !menuConfirm) {
@@ -942,9 +956,38 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         Logger.i("ghost " + (on ? "on" : "off"));
     }
 
+    /** The clean view (C2): live view alone. Shutter, half press and the dials keep it; other buttons end it. */
+    private void setClean(boolean on) {
+        if (on == clean)
+            return;
+        clean = on;
+        hud.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (on)
+            message.setVisibility(View.GONE);
+        applyGhost();
+        Logger.i("clean view " + (on ? "on" : "off"));
+    }
+
+    /** Buttons that bring the info line back from the clean view (they show or change something on screen). */
+    private static boolean endsCleanView(int scanCode) {
+        switch (scanCode) {
+            case ScalarInput.ISV_KEY_LEFT:
+            case ScalarInput.ISV_KEY_RIGHT:
+            case ScalarInput.ISV_KEY_UP:
+            case ScalarInput.ISV_KEY_DOWN:
+            case ScalarInput.ISV_KEY_ENTER:
+            case ScalarInput.ISV_KEY_DELETE:
+            case ScalarInput.ISV_KEY_FN:
+            case ScalarInput.ISV_KEY_CUSTOM1:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void applyGhost() {
         ghost.setOpacity(OPACITY[opacityStep]);
-        ghost.setVisibility(ghostOn ? View.VISIBLE : View.GONE);
+        ghost.setVisibility(ghostOn && !clean ? View.VISIBLE : View.GONE);
         updateInfo();
     }
 
