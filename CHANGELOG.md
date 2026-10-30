@@ -11,7 +11,7 @@
 - 0.7.6 camera test: C2 arrives (623) and the log shows the clean view switching on and off with every press, but
   the screen did not change; a second press made it flicker. Hiding the info line (GONE) left the camera showing the
   old frame: it seems to show a new frame only when something is drawn (like AnalogSim's stale EVF frame). Now the
-  info line stays and draws a single nearly transparent pixel in clean view. **[untested]**
+  info line stays and draws a single nearly transparent pixel in clean view. Camera-tested: works.
 - User: no button legend over live view; list the buttons in the settings, and show only the settings key, in the
   info line. The legend band is gone; the info line ends with "Fn Settings" on the right, the status left of it in a
   shorter form when the line is too narrow (finder). The settings list "Buttons while shooting" below the settings.
