@@ -1,0 +1,26 @@
+MultiExpo
+Copyright (c) 2026 Matteo Baur. All rights reserved.
+
+The source code of MultiExpo is published so that people can see how it works and build the app for
+their own camera. It is not open source.
+
+You MAY:
+  - download, install and use MultiExpo (the released APK, or one you build yourself from this repository
+    without changes) on cameras you own or use, for any photography, private or commercial;
+  - read and study the source code.
+
+You may NOT, without written permission from the copyright holder:
+  - copy, reuse or adapt the source code, or any part of it, in other software;
+  - distribute modified versions of MultiExpo;
+  - distribute MultiExpo itself, the APK or the source, anywhere other than by linking to this repository;
+  - sell MultiExpo or include it in a paid product or service.
+
+The photos you take with MultiExpo are yours.
+
+Material by others in this repository (the example photos, code patterns from TimeLapse) is under its own
+licence, listed in THIRD_PARTY_NOTICES.md; this licence does not restrict what those licences allow.
+
+DISCLAIMER: MultiExpo is unofficial software for Sony cameras, installed with a community tool. It is provided
+"as is", without warranty of any kind, express or implied. In no event shall the copyright holder be liable for
+any claim, damages or other liability, including damage to cameras, memory cards or photos, arising from the use
+of MultiExpo. You use it at your own risk.
