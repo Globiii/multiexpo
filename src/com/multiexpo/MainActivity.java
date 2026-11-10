@@ -677,11 +677,11 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (confirmDiscard)
             picture.setFinish("Discard this stack?", "The single shots stay on the card.", null, "",
                     new String[] { "Delete " + n + (n == 1 ? " layer" : " layers"), "Cancel" }, finishChoice,
-                    "LR|Choose", "OK|Confirm", "MENU|Back");
-        else  // up/down for the blend mode show as arrows on its card; "Keep shooting" is a button
+                    "UD|Choose", "OK|Confirm", "MENU|Back");
+        else  // "Keep shooting" is a button, MENU goes back as everywhere
             picture.setFinish("Finish stack", info, modesOf(stack.snapshot()),
                     burntPercent >= BURNT_WARN_PERCENT ? "Burnt out " + burntPercent + "% of the picture" : "",
-                    FINISH_OPTIONS, finishChoice, "LR|Choose", "OK|Confirm", "MENU|Back");
+                    FINISH_OPTIONS, finishChoice, "UD|Choose", "LR|Blend mode", "OK|Confirm");
     }
 
     private static boolean mixed(int[] modes) {
@@ -692,7 +692,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     /**
-     * Up/down on the finish screen: the same shots in another blend mode, all layers alike (and, for a stack shot in
+     * Left/right on the finish screen: the same shots in another blend mode, all layers alike (and, for a stack shot in
      * mixed modes, as shot again). The ghost thread blends the previews again; onGhost shows the result. The stack
      * keeps the mode chosen last, whether it is saved or shot on. The mode for the next shot is not changed.
      */
@@ -1033,12 +1033,18 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             return true;
         }
         // FINISH
+        // The buttons are stacked, so up/down (and the wheel) move between them; left/right change the blend mode,
+        // as its card's arrows show. (0.9.0 had it the other way round, left over from buttons in a row.)
         int count = confirmDiscard ? 2 : FINISH_OPTIONS.length;
-        if (dir != 0) {
-            finishChoice = Math.max(0, Math.min(count - 1, finishChoice + dir));
+        boolean leftRight = scanCode == ScalarInput.ISV_KEY_LEFT || scanCode == ScalarInput.ISV_KEY_RIGHT;
+        int step = scanCode == ScalarInput.ISV_KEY_UP ? -1 : scanCode == ScalarInput.ISV_KEY_DOWN ? +1
+                : leftRight ? 0 : dir;
+        if (step != 0) {
+            finishChoice = Math.max(0, Math.min(count - 1, finishChoice + step));
             renderFinish();
-        } else if (!confirmDiscard && (scanCode == ScalarInput.ISV_KEY_UP || scanCode == ScalarInput.ISV_KEY_DOWN)) {
-            stepFinishMode(scanCode == ScalarInput.ISV_KEY_DOWN ? +1 : -1);
+        } else if (leftRight) {
+            if (!confirmDiscard)
+                stepFinishMode(dir);
         } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
             finishConfirmed();
         } else if (scanCode == ScalarInput.ISV_KEY_S2) {
@@ -1070,7 +1076,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 break;
             default:
                 confirmDiscard = true;
-                finishChoice = 1;  // Cancel first: deleting takes a deliberate turn of the wheel
+                finishChoice = 1;  // Cancel first: deleting takes a deliberate step up
                 renderFinish();
         }
     }
@@ -1267,7 +1273,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 onImageStored(next, "");
             } else {
                 Logger.w("shot " + awaitingFile.peek() + ": no file reported and " + next + " not on the card");
-                if (seriesLeft > 0)  // a long exposure: the series waits for it, so look again
+                if (seriesLeft > 0)  // a series of long exposures: the file may only be on its way; look again
                     handler.postDelayed(this, MISSING_FILE_MS);
             }
         }
@@ -1289,8 +1295,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             int lost = awaitingFile.pollLast();
             Logger.w("shot " + lost + ": the camera reported no picture");
         }
-        if (seriesLeft > 0 && !ok)
-            endSeries("Series stopped: the camera took no picture.");
+        if (seriesLeft > 0) {
+            // The camera reports the shutter when it opens. The next shot follows when the exposure is over, not
+            // when the file is there: waiting for the file made a series of short exposures take 3 s a frame
+            // (0.9.1 log), and firing at once ran into long exposures (0.9.0 log).
+            if (ok)
+                handler.postDelayed(seriesNext, 400 + (camera == null ? 0 : camera.exposureMs()));
+            else
+                endSeries("Series stopped: the camera took no picture.");
+        }
         // A short dark gap after the shot, like a mirror blackout, then live view again.
         handler.postDelayed(new Runnable() {
             public void run() { blackout.setVisibility(View.GONE); }
@@ -1314,12 +1327,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (leaving && awaitingFile.isEmpty()) {
             handler.removeCallbacks(leaveNow);
             handler.postDelayed(leaveNow, 300);  // RAW+JPEG may report the same name once more
-        }
-        // A series goes on when the picture is on the card: the camera reports the shutter when it opens, not when
-        // the exposure ends, so going by that fired the next shot into a 3 s exposure (0.9.0 log).
-        if (seriesLeft > 0 && awaitingFile.isEmpty()) {
-            handler.removeCallbacks(seriesNext);
-            handler.postDelayed(seriesNext, 300);
         }
         // The check belonged to this shot; the next shot waiting (if any) gets its own full wait.
         handler.removeCallbacks(checkMissingFile);

@@ -1,5 +1,20 @@
 # MultiExpo changelog
 
+## 0.9.2 – series pace, finish screen keys, less memory
+- 0.9.1 camera log: the two-thread save works. 2 layers in 62 s (0.7.8: 114-130 s), the encoder waited 1.6 s for
+  strips, so the encoder (55 s, of which colour conversion 17 s) is now what a 2-layer save waits for. 3 layers in
+  93 s: there the encoder waited 34 s, decode + blend (81 s) are the limit. A save that ran while shooting took 88 s.
+  The save interrupted in 0.9.0 started again and finished; continuing one was not exercised.
+- User: the series is slow and seems to wait for the shots to be processed. It did (0.9.1): shutter to file was
+  2.6 s at 1/30 s, so 3.1 s a frame. The next shot now follows 0.4 s after the exposure ends (shutter callback +
+  exposure time), without waiting for the file; the files are matched to the shots in order as before.
+- User: on the finish screen down changed the mode and right changed the buttons, which makes no sense with the
+  buttons stacked. Now up/down (and the wheel) move between the buttons, left/right change the blend mode; the
+  mode card's arrows point left and right.
+- Log: "out of memory copying the ghost" when the finish screen opened during a save (no picture shown). The
+  ghost, the finish picture and the saved-stack pictures are now 16-bit bitmaps (half the memory); they are
+  dithered to 4 bits a channel for the screen anyway.
+
 ## 0.9.1 – what the first 0.9.0 camera log showed
 - User, on 0.9.0: the app seems slower overall. The log (three sessions, one save, a 3-shot series) does not show
   it in anything that is timed: ghost preparation 769 ms (0.7.8: 705), preview decode 500 (586), ghost blend 455

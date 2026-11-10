@@ -58,7 +58,7 @@ public class PictureScreen extends FrameLayout {
 
     /**
      * The finish screen.
-     * @param modeName the stack's blend mode in its own card (up/down change it), or null for none
+     * @param modeName the stack's blend mode in its own card (left/right change it), or null for none
      * @param warn a warning under it, "" for none
      * @param options the choices as buttons, the selected one filled; "Discard" and "Delete" ones in the danger colour
      */
@@ -148,8 +148,8 @@ public class PictureScreen extends FrameLayout {
                 Theme.card(c, l, y, r, y + 52, 12, Theme.CARD);
                 c.drawText("BLEND MODE", l + 14, y + 20, labelP);
                 c.drawText(modeName, l + 14, y + 42, modeP);
-                Theme.triangle(c, r - 20, y + 18, 0, -1, Theme.MUTED);
-                Theme.triangle(c, r - 20, y + 34, 0, 1, Theme.MUTED);
+                Theme.triangle(c, r - 38, y + 26, -1, 0, Theme.MUTED);
+                Theme.triangle(c, r - 18, y + 26, 1, 0, Theme.MUTED);
                 y += 60;
             }
             if (warn != null && warn.length() > 0) {

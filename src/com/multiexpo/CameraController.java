@@ -514,14 +514,18 @@ public class CameraController implements SurfaceHolder.Callback {
         return shooting;
     }
 
+    /** The exposure time set now, in ms; 0 if unknown. */
+    public long exposureMs() {
+        return shutterN > 0 && shutterD > 0 ? 1000L * shutterN / shutterD : 0;
+    }
+
     /** The shutter button's full press. Call shootBlocker() first. */
     public void takePicture() {
         shooting = true;
         main.removeCallbacks(shotTimeout);
         // plus the exposure, twice (long-exposure noise reduction): a slow shutter was cancelled mid-exposure after
         // 4 s (ExposureTriangle's test, A mode at 30 s; this fix is from pmca-core, untested there too)
-        long exposureMs = shutterN > 0 && shutterD > 0 ? 1000L * shutterN / shutterD : 0;
-        main.postDelayed(shotTimeout, SHOT_TIMEOUT_MS + 2 * exposureMs);
+        main.postDelayed(shotTimeout, SHOT_TIMEOUT_MS + 2 * exposureMs());
         Logger.i("takePicture, shutter " + shutterN + "/" + shutterD);  // before the call: if the camera dies on it, this is the last line
         try {
             camera.takePicture(null, null, null);

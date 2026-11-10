@@ -223,7 +223,7 @@ public final class Stacker {
         long t0 = SystemClock.elapsedRealtime();
         boolean film = Stack.shoulder(layers, ghostIds.length);
         byte[] out8 = Blend.output(film);
-        Bitmap b = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888);
+        Bitmap b = Bitmap.createBitmap(gw, gh, Bitmap.Config.RGB_565);  // half the memory; shown at 4 bits anyway
         int[] band = new int[gw * GHOST_BAND];
         char[] strip = new char[gw * GHOST_BAND * 3];
         int white = 0;

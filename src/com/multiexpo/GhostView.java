@@ -71,7 +71,9 @@ public class GhostView extends FilmView {
             if (bitmap == null || bitmap.isRecycled())
                 return null;
             try {
-                return bitmap.copy(Bitmap.Config.ARGB_8888, false);
+                // 16-bit: half the memory, and no loss on a frame buffer with 4 bits a channel (0.9.1: this copy
+                // ran out of memory next to a running save)
+                return bitmap.copy(Bitmap.Config.RGB_565, false);
             } catch (OutOfMemoryError e) {
                 Logger.e("out of memory copying the ghost", e);
                 return null;

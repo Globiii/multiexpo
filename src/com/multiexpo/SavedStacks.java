@@ -222,7 +222,7 @@ final class SavedStacks {
         // without our preview: the one the camera embeds, if this is a camera photo (the first-layer picker)
         byte[] embedded = thm.exists() ? null : CardImages.previewBytes(jpg);
         BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        o.inPreferredConfig = Bitmap.Config.RGB_565;  // half the memory; shown at 4 bits a channel anyway
         Bitmap b = null;
         try {
             File src = thm.exists() ? thm : jpg;
