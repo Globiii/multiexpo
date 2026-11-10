@@ -74,8 +74,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
      * The shooting screen's buttons, listed in the settings (Theme.legend: "LR" and "UD" draw arrows). The shooting
      * screen itself shows only "Fn Settings" in its info line (0.7.7: the legend band took too much of live view).
      */
-    private static final String[] SHOOTING_KEYS = { "LR|Blend mode", "UD|Ghost", "OK|Finish", "TRASH|Undo",
-            "C1|Stacks", "C2|Clean view", "Fn|Settings", "MENU|Exit" };
+    private static final String[] SHOOTING_KEYS = { "LR|Mode", "UD|Ghost", "OK|Finish", "TRASH|Undo",
+            "C1|Stacks", "C2|Clean", "Fn|Settings", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
     /** PICK is the grid again, showing the card's photos to choose a first layer from. */
@@ -201,7 +201,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
         // Covers live view from the shutter press until live view is back, so the review image is never seen.
         blackout = new View(this);
-        blackout.setBackgroundColor(Theme.BLACK);
+        blackout.setBackgroundColor(Color.BLACK);
         blackout.setVisibility(View.GONE);
         root.addView(blackout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
@@ -673,16 +673,15 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void renderFinish() {
         int n = stack.size();
-        String info = n + (n == 1 ? " layer" : " layers") + "  ·  " + modesOf(stack.snapshot())
-                + (finishUpdating ? "  ·  blending..." : burntPercent >= BURNT_WARN_PERCENT ? "  ·  burnt out "
-                        + burntPercent + "%" : "");
+        String info = n + (n == 1 ? " layer" : " layers") + (finishUpdating ? "  ·  blending..." : "");
         if (confirmDiscard)
-            picture.setCaptions("Discard this stack?", info + "  ·  the single shots stay on the card",
+            picture.setFinish("Discard this stack?", "The single shots stay on the card.", null, "",
                     new String[] { "Delete " + n + (n == 1 ? " layer" : " layers"), "Cancel" }, finishChoice,
                     "LR|Choose", "OK|Confirm", "MENU|Back");
-        else
-            picture.setCaptions("Finish stack", info, FINISH_OPTIONS, finishChoice,
-                    "LR|Choose", "UD|Blend mode", "OK|Confirm", "SHUTTER|Keep shooting", "MENU|Back");
+        else  // up/down for the blend mode show as arrows on its card; "Keep shooting" is a button
+            picture.setFinish("Finish stack", info, modesOf(stack.snapshot()),
+                    burntPercent >= BURNT_WARN_PERCENT ? "Burnt out " + burntPercent + "% of the picture" : "",
+                    FINISH_OPTIONS, finishChoice, "LR|Choose", "OK|Confirm", "MENU|Back");
     }
 
     private static boolean mixed(int[] modes) {
@@ -751,7 +750,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static String modesOf(Stack.Layer[] layers) {
         if (layers.length == 0)
             return "";
-        return Stack.folderFor(layers).equals("MIXED") ? "mixed modes" : Blend.NAMES[layers[0].mode];
+        return Stack.folderFor(layers).equals("MIXED") ? "Mixed, as shot" : Blend.NAMES[layers[0].mode];
     }
 
     /** Left/right: the blend mode chooser, on the current mode; further presses change it. */
@@ -769,7 +768,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private void openViewer() {
         settings.setVisibility(View.GONE);
         screen = GRID;
-        grid.setLabels("SAVED STACKS", "No saved stacks on the card yet.", "LR|Browse", "UD|Row", "OK|Open",
+        grid.setLabels("Saved stacks", "No saved stacks on the card yet.", "LR|Browse", "UD|Row", "OK|Open",
                 "TRASH|Delete", "C1|Close", "MENU|Back");
         grid.setEntries(null, 0);
         grid.setVisibility(View.VISIBLE);
@@ -784,7 +783,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         settings.setVisibility(View.GONE);
         screen = PICK;
-        grid.setLabels("FIRST LAYER", "No photos on the card.", "LR|Browse", "UD|Row", "OK|Use", "MENU|Back");
+        grid.setLabels("First layer", "No photos on the card.", "LR|Browse", "UD|Row", "OK|Use", "MENU|Back");
         grid.setEntries(null, 0);
         grid.setVisibility(View.VISIBLE);
         final int load = ++viewerLoad;
@@ -895,10 +894,11 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         final java.util.List<SavedStacks.Entry> list = grid.entries();
         final SavedStacks.Entry e = list.get(viewerIndex);
         final int load = ++viewerLoad;
-        final String title = e.name() + "   " + (viewerIndex + 1) + " / " + list.size();
-        final String info = "MULTIEXP/" + e.jpg.getParentFile().getName() + "  ·  " + e.describe();
+        final String title = e.name(), counter = (viewerIndex + 1) + " / " + list.size();
+        final String info = e.describe();
+        final String[] keys = { "LR|Browse", "OK|Grid", "C2|Open as stack", "TRASH|Delete" };
         picture.setPicture(null);
-        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "C2|Open as stack", "TRASH|Delete", "C1|Close", "MENU|Grid");
+        picture.setViewer(title, "Loading...", counter, keys);
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
@@ -911,8 +911,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                             return;
                         }
                         picture.setPicture(b);
-                        picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
-                                "LR|Browse", "OK|Grid", "C2|Open as stack", "TRASH|Delete", "C1|Close", "MENU|Grid");
+                        picture.setViewer(title, b == null ? "Could not be read." : info, counter, keys);
                     }
                 });
             }
@@ -1327,30 +1326,18 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private void updateInfo() {
         if (hud == null)
             return;  // onCreate: the ghost is set up before the info line exists
-        if (camera != null)
-            hud.set(camera.modeLabel(), camera.shutterText(), camera.apertureText(), camera.isoText(),
-                    status(true), status(false));
-        else
-            hud.set("", "", "", "", status(true), status(false));
+        int layers = stack == null ? 0 : stack.size() + awaitingFile.size();
+        String blend = Blend.NAMES[blendMode];
+        if (blendMode == Blend.FILM && filmLayers > 0)
+            blend += " " + Blend.filmHint(filmLayers - 1)
+                    + (camera != null && camera.manualExposure() ? " by hand" : " auto");
+        hud.set(camera == null ? "" : camera.modeLabel(), camera == null ? "" : camera.shutterText(),
+                camera == null ? "" : camera.apertureText(), camera == null ? "" : camera.isoText(),
+                ghostOn ? OPACITY[opacityStep] + "%" : "Off", layers == 1 ? "1 layer" : layers + " layers", blend,
+                seriesLeft > 0 ? seriesLeft + " to go" : "",
+                burntPercent >= BURNT_WARN_PERCENT ? "Burnt out " + burntPercent + "%" : "");
         hud.setSave(saveStatus(), stack != null && stack.jobCount() > 0 ? Math.max(0, savePercent) : -1);
         keepAwake(resumed && stack != null && stack.jobCount() > 0);
-    }
-
-    /** @param full false: the short form, for when the info line is too narrow (the finder) */
-    private String status(boolean full) {
-        int layers = stack == null ? 0 : stack.size() + awaitingFile.size();
-        StringBuilder s = new StringBuilder();
-        s.append(layers == 1 ? "1 layer" : layers + " layers");
-        if (seriesLeft > 0)
-            s.append("  ·  ").append(seriesLeft).append(" to go");
-        s.append("  ·  ").append(Blend.NAMES[blendMode]);
-        if (blendMode == Blend.FILM && filmLayers > 0)
-            s.append(" ").append(Blend.filmHint(filmLayers - 1))
-                    .append(!full ? "" : camera != null && camera.manualExposure() ? " by hand" : " auto");
-        s.append("  ·  ").append(full ? "ghost " : "").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
-        if (burntPercent >= BURNT_WARN_PERCENT)
-            s.append("  ·  ").append(full ? "burnt out " : "burnt ").append(burntPercent).append("%");
-        return s.toString();
     }
 
     /** While a save runs: no auto power-off and the screen stays on; afterwards the camera's own settings again. */
@@ -1382,8 +1369,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (job == null)
             return "";
         int more = stack.jobCount() - 1;
-        return "Saving " + job.layers.length + " layers  " + (savePercent >= 0 ? savePercent + "%" : "starting")
-                + (more > 0 ? "  (" + more + " more waiting)" : "");
+        return "Saving " + job.layers.length + " layers" + (more > 0 ? "  +" + more : "");
     }
 
     private void showMessage(String text) {

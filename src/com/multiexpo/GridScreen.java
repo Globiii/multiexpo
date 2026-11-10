@@ -27,22 +27,17 @@ import java.util.List;
  */
 public class GridScreen extends FilmView {
     public static final int ROWS = 3;
-    private static final int TOP = 58, MARGIN = 16, GAP_H = 12, GAP_V = 8, TEXT_H = 16;
+    private static final int TOP = 58, MARGIN = 16, GAP_H = 12, GAP_V = 6, TEXT_H = 22;
 
-    private final Paint band = new Paint();
-    private final Paint titleP = Theme.paint(Theme.AMBER, 20, Theme.MONO_BOLD);
-    private final Paint infoP = Theme.paint(Theme.CREAM, 16, Theme.MONO);
-    private final Paint dateP = Theme.paint(Theme.SAND, 13, Theme.MONO);
-    private final Paint emptyP = Theme.paint(Theme.SAND, 18, Theme.SANS_BOLD);
-    private final Paint holdP = Theme.paint(Theme.AMBER, 15, Theme.MONO_BOLD);
-    private final Paint holdSmallP = Theme.paint(Theme.SAND, 13, Theme.MONO);
-    private final Paint barP = new Paint();
-    private final Paint barBackP = new Paint();
-    private final Paint holdBox = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint cellP = new Paint();
-    private final Paint box = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint titleP = Theme.paint(Theme.TEXT, 22, Theme.SANS_BOLD);
+    private final Paint infoP = Theme.paint(Theme.MUTED, 14, Theme.SANS);
+    private final Paint countP = Theme.paint(Theme.SOFT, 15, Theme.SANS);
+    private final Paint dateP = Theme.paint(Theme.MUTED, 12, Theme.SANS);
+    private final Paint dateSelP = Theme.paint(Theme.TEXT, 12, Theme.SANS_BOLD);
+    private final Paint emptyP = Theme.paint(Theme.MUTED, 18, Theme.SANS);
+    private final Paint holdP = Theme.paint(Theme.ACCENT, 13, Theme.SANS_BOLD);
+    private final Paint holdSmallP = Theme.paint(Theme.MUTED, 12, Theme.SANS);
     private final Paint exact = new Paint();
-    private final RectF r = new RectF();
 
     private String title = "", emptyText = "";
     private String[] legend = new String[0];
@@ -66,16 +61,6 @@ public class GridScreen extends FilmView {
         super(context);
         thread.start();
         worker = new Handler(thread.getLooper());
-        band.setColor(Theme.SCRIM);
-        cellP.setColor(Theme.PERF);
-        box.setStyle(Paint.Style.STROKE);
-        box.setStrokeWidth(3);
-        box.setColor(Theme.AMBER);
-        barP.setColor(Theme.AMBER);
-        barBackP.setColor(Theme.BLACK);
-        holdBox.setStyle(Paint.Style.STROKE);
-        holdBox.setStrokeWidth(1);
-        holdBox.setColor(Theme.DUST);
     }
 
     /** Columns: five on the 16:9 panel (virtual width ~853), four in the finder (640). */
@@ -170,24 +155,22 @@ public class GridScreen extends FilmView {
     @Override
     protected void drawFilm(Canvas c) {
         int w = vw, h = vh;
-        c.drawColor(Theme.BLACK);
+        c.drawColor(Theme.GROUND);
         int n = entries == null ? 0 : entries.size();
-        c.drawRect(0, 0, w, 54, band);
-        c.drawText(title, 16, 24, titleP);
+        c.drawText(title, 16, 30, titleP);
         if (n > 0) {
             String count = (selected + 1) + " / " + n;
-            c.drawText(count, w - 16 - titleP.measureText(count), 24, titleP);
+            c.drawText(count, w - 16 - countP.measureText(count), 30, countP);
             SavedStacks.Entry e = entries.get(selected);
-            c.drawText(e.name() + "  ·  " + e.describe(), 16, 46, infoP);
+            c.drawText(e.name() + "  ·  " + e.describe(), 16, 50, infoP);
         } else {
-            c.drawText(entries == null ? "Loading..." : "", 16, 46, infoP);
+            c.drawText(entries == null ? "Loading..." : "", 16, 50, infoP);
         }
 
         String[] legend = n > 0 ? this.legend : new String[] { "MENU|Back" };
         // the band grows with the legend: six items need two lines in the finder
-        int legendTop = h - Theme.legend(null, 16, w - 16, 0, legend) * Theme.LEGEND_LINE - 12;
-        c.drawRect(0, legendTop, w, h, band);
-        Theme.legendAtBottom(c, 16, w - 16, h - 8, legend);
+        int legendTop = h - Theme.legend(null, 16, w - 16, 0, legend) * Theme.LEGEND_LINE - 16;
+        Theme.legendAtBottom(c, 16, w - 16, h - 16, legend);
         if (entries != null && n == 0) {
             String t = emptyText;
             c.drawText(t, (w - emptyP.measureText(t)) / 2, h / 2f, emptyP);
@@ -220,11 +203,9 @@ public class GridScreen extends FilmView {
                 drawPlaceholder(c, e, x, y, picW, picH);
             String d = StackGrid.shortDate(e.date);
             String label = (d.length() > 0 ? d : e.name()) + (e.layers > 0 ? "  x" + e.layers : "");
-            c.drawText(label, x + 2, y + picH + 13, dateP);
-            if (i == selected) {
-                r.set(x - 4, y - 4, x + picW + 4, y + picH + TEXT_H);
-                c.drawRect(r, box);
-            }
+            c.drawText(label, x + 2, y + picH + 19, i == selected ? dateSelP : dateP);
+            if (i == selected)
+                Theme.outline(c, x - 4, y - 4, x + picW + 4, y + picH + 4, 6, 2, Theme.ACCENT);
         }
     }
 
@@ -241,7 +222,7 @@ public class GridScreen extends FilmView {
             c.drawBitmap(b, dev[0], dev[1], exact);
             c.restore();
         } else {
-            c.drawRect(x, y, x + picW, y + picH, cellP);
+            Theme.card(c, x, y, x + picW, y + picH, 8, Theme.CARD);
             if (!key.equals(pending.get(i)) && dev[2] > 0 && dev[3] > 0)
                 request(i, e, key, dev[2], dev[3]);
         }
@@ -249,19 +230,18 @@ public class GridScreen extends FilmView {
 
     /** A stack being saved (with its progress) or waiting to be saved. */
     private void drawPlaceholder(Canvas c, SavedStacks.Entry e, float x, float y, float picW, float picH) {
-        c.drawRect(x, y, x + picW, y + picH, cellP);
-        r.set(x + 0.5f, y + 0.5f, x + picW - 0.5f, y + picH - 0.5f);
-        c.drawRect(r, holdBox);
+        Theme.card(c, x, y, x + picW, y + picH, 8, Theme.CARD);
+        Theme.outline(c, x, y, x + picW, y + picH, 8, 1, Theme.LINE);
         boolean running = e.state == SavedStacks.SAVING && savePercent >= 0;
-        String t = running ? "SAVING " + savePercent + "%" : e.state == SavedStacks.SAVING ? "SAVING" : "IN QUEUE";
+        String t = running ? "Saving " + savePercent + "%" : e.state == SavedStacks.SAVING ? "Saving" : "In queue";
         float cx = x + picW / 2;
         c.drawText(t, cx - holdP.measureText(t) / 2, y + picH / 2 - 4, holdP);
         String m = e.mode();
         c.drawText(m, cx - holdSmallP.measureText(m) / 2, y + picH / 2 + 14, holdSmallP);
         if (running) {
             float bx = x + 10, bw = picW - 20, by = y + picH - 16;
-            c.drawRect(bx, by, bx + bw, by + 6, barBackP);
-            c.drawRect(bx, by, bx + bw * savePercent / 100f, by + 6, barP);
+            Theme.card(c, bx, by, bx + bw, by + 4, 2, Theme.TRACK);
+            Theme.card(c, bx, by, bx + bw * savePercent / 100f, by + 4, 2, Theme.ACCENT);
         }
     }
 

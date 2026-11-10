@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.view.Gravity;
 import android.widget.FrameLayout;
@@ -39,8 +38,8 @@ public class ModeChooser extends FrameLayout {
               "through. No film equivalent.",
               "Dark shapes on bright: silhouettes against the sky." } };
 
-    /** Device-pixel layout on the 640x480 frame buffer. */
-    private static final int TOP = 62, SRC_W = 176, SRC_H = 118, GAP = 14, RES_X = 222, RES_W = 404, RES_H = 250;
+    /** Device-pixel layout on the 640x480 frame buffer: three pictures in a row, room between them for + and =. */
+    private static final int TOP = 70, PIC_W = 176, PIC_H = 118, X1 = 20, X2 = 232, X3 = 444;
 
     private final GhostView layer1, layer2, result;
     private final Captions captions;
@@ -48,10 +47,10 @@ public class ModeChooser extends FrameLayout {
 
     public ModeChooser(Context context) {
         super(context);
-        setBackgroundColor(Color.BLACK);
-        layer1 = picture(context, 16, TOP, SRC_W, SRC_H);
-        layer2 = picture(context, 16, TOP + SRC_H + GAP, SRC_W, SRC_H);
-        result = picture(context, RES_X, TOP, RES_W, RES_H);
+        setBackgroundColor(Theme.GROUND);
+        layer1 = picture(context, X1, TOP, PIC_W, PIC_H);
+        layer2 = picture(context, X2, TOP, PIC_W, PIC_H);
+        result = picture(context, X3, TOP, PIC_W, PIC_H);
         captions = new Captions(context);
         addView(captions, new LayoutParams(LayoutParams.FILL_PARENT, LayoutParams.FILL_PARENT));
     }
@@ -105,18 +104,17 @@ public class ModeChooser extends FrameLayout {
     }
 
     private final class Captions extends FilmView {
-        private final Paint band = new Paint();
-        private final Paint title = Theme.paint(Theme.AMBER, 15, Theme.MONO_BOLD);
-        private final Paint name = Theme.paint(Theme.CREAM, 24, Theme.SANS_BOLD);
-        private final Paint label = Theme.paint(Theme.SAND, 13, Theme.MONO);
-        private final Paint text = Theme.paint(Theme.CREAM, 16, android.graphics.Typeface.SANS_SERIF);
-        private final Paint use = Theme.paint(Theme.AMBER, 16, android.graphics.Typeface.SANS_SERIF);
-        private final Paint arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint title = Theme.paint(Theme.TEXT, 22, Theme.SANS_BOLD);
+        private final Paint seg = Theme.paint(Theme.SOFT, 15, Theme.SANS);
+        private final Paint segOn = Theme.paint(Theme.GROUND, 15, Theme.SANS_BOLD);
+        private final Paint sign = Theme.paint(Theme.MUTED, 24, Theme.SANS);
+        private final Paint label = Theme.paint(Theme.MUTED, 13, Theme.SANS);
+        private final Paint labelOn = Theme.paint(Theme.ACCENT, 13, Theme.SANS_BOLD);
+        private final Paint section = Theme.paint(Theme.MUTED, 11, Theme.SANS);
+        private final Paint text = Theme.paint(Theme.TEXT, 15, Theme.SANS);
 
         Captions(Context c) {
             super(c);
-            band.setColor(Theme.SCRIM);
-            arrow.setColor(Theme.AMBER);
         }
 
         @Override
@@ -125,35 +123,50 @@ public class ModeChooser extends FrameLayout {
                 return;
             int w = vw, h = vh;
             float s = Theme.H_SCALE;  // device x -> virtual x: divide by s
-            c.drawText("BLEND MODE", 16, 22, title);
-            String n = Blend.NAMES[mode];
-            float nw = name.measureText(n), cx = w / 2f;
-            c.drawText(n, cx - nw / 2, 48, name);
-            triangle(c, cx - nw / 2 - 20, 40, -1);
-            triangle(c, cx + nw / 2 + 20, 40, +1);
-            String count = (mode + 1) + " / " + Blend.NAMES.length;
-            c.drawText(count, w - 16 - label.measureText(count), 22, label);
+            c.drawText("Blend mode", 20, 42, title);
 
-            c.drawText("Layer 1", 16 / s, TOP + SRC_H + 11, label);
-            c.drawText("Layer 2", 16 / s, TOP + 2 * SRC_H + GAP + 11, label);
-            c.drawText("= " + n, RES_X / s, TOP + RES_H + 13, label);
+            // the four modes as one segmented control, the chosen one filled
+            float total = 0;
+            for (String n : Blend.NAMES)
+                total += seg.measureText(n) + 28;
+            float x = w - 20 - total;
+            Theme.card(c, x - 4, 16, w - 16, 54, 10, Theme.CARD);
+            for (int i = 0; i < Blend.NAMES.length; i++) {
+                float sw = seg.measureText(Blend.NAMES[i]) + 28;
+                if (i == mode)
+                    Theme.card(c, x, 20, x + sw, 50, 8, Theme.ACCENT);
+                Paint p = i == mode ? segOn : seg;
+                c.drawText(Blend.NAMES[i], x + (sw - p.measureText(Blend.NAMES[i])) / 2, 40, p);
+                x += sw;
+            }
 
-            float y = TOP + RES_H + 36;
-            c.drawText(TEXT[mode][0], 16, y, text);
-            c.drawText(TEXT[mode][1], 16, y + 21, text);
-            c.drawText(TEXT[mode][2], 16, y + 46, use);
+            // layer 1 + layer 2 = result
+            float mid = TOP + PIC_H / 2 + 8;
+            c.drawText("+", ((X1 + PIC_W + X2) / 2f) / s - sign.measureText("+") / 2, mid, sign);
+            c.drawText("=", ((X2 + PIC_W + X3) / 2f) / s - sign.measureText("=") / 2, mid, sign);
+            c.drawText("Layer 1", X1 / s, TOP + PIC_H + 18, label);
+            c.drawText("Layer 2", X2 / s, TOP + PIC_H + 18, label);
+            c.drawText("Result", X3 / s, TOP + PIC_H + 18, labelOn);
 
-            c.drawRect(0, h - Theme.LEGEND_LINE - 12, w, h, band);
-            Theme.legendAtBottom(c, 16, w - 16, h - 8, "LR|Mode", "OK|Done", "SHUTTER|Shoot", "MENU|Back");
+            // what the mode does, and what it is good for
+            float top = TOP + PIC_H + 32, bottom = h - 16 - Theme.LEGEND_LINE - 10;
+            float split = 20 + (w - 52) * 0.6f;
+            textCard(c, 20, top, split, bottom, "WHAT IT DOES", TEXT[mode][0] + " " + TEXT[mode][1]);
+            textCard(c, split + 12, top, w - 20, bottom, "GOOD FOR", TEXT[mode][2]);
+
+            Theme.legendAtBottom(c, 20, w - 20, h - 16, "LR|Change", "OK|Done", "SHUTTER|Shoot with it", "MENU|Back");
         }
 
-        private void triangle(Canvas c, float x, float cy, int dir) {
-            android.graphics.Path p = new android.graphics.Path();
-            p.moveTo(x + 7 * dir, cy - 7);
-            p.lineTo(x - 7 * dir, cy - 14);
-            p.lineTo(x - 7 * dir, cy);
-            p.close();
-            c.drawPath(p, arrow);
+        private void textCard(Canvas c, float l, float t, float r, float b, String name, String body) {
+            Theme.card(c, l, t, r, b, 12, Theme.CARD);
+            c.drawText(name, l + 14, t + 22, section);
+            float y = t + 46;
+            for (String line : Theme.wrap(body, r - l - 28, text)) {
+                if (y > b - 8)
+                    break;
+                c.drawText(line, l + 14, y, text);
+                y += 21;
+            }
         }
     }
 }
