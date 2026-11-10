@@ -67,6 +67,8 @@ final class SavedStacks {
 
         /** "Film", "Mixed", ... from the folder; "Low resolution" for the 0.4.x saves in MULTIEXP/ itself. */
         String mode() {
+            if (folder.charAt(0) >= '0' && folder.charAt(0) <= '9')
+                return folder;  // a camera folder (100MSDCF): a photo in the first-layer picker
             return folder.equals("MULTIEXP") ? "Low resolution" : folder.charAt(0) + folder.substring(1).toLowerCase();
         }
 
@@ -157,6 +159,54 @@ final class SavedStacks {
         return new Entry(jpg, number, StackGrid.valid(date) ? date : null, layers);
     }
 
+    /**
+     * The camera's photos (DCIM/<folder>/<name>.JPG) for the first-layer picker, newest first by folder and name: no
+     * dates are read, there may be thousands. Off the main thread.
+     */
+    static List<Entry> photos() {
+        long t0 = SystemClock.elapsedRealtime();
+        ArrayList<Entry> all = new ArrayList<Entry>();
+        File[] dirs = new File(Environment.getExternalStorageDirectory(), "DCIM").listFiles();
+        for (int i = 0; dirs != null && i < dirs.length; i++) {
+            String[] names = dirs[i].isDirectory() ? dirs[i].list() : null;
+            for (int k = 0; names != null && k < names.length; k++)
+                if (names[k].toUpperCase().endsWith(".JPG") && !names[k].startsWith("."))
+                    all.add(new Entry(new File(dirs[i], names[k]), -1, null, 0));
+        }
+        Collections.sort(all, new java.util.Comparator<Entry>() {
+            public int compare(Entry a, Entry b) {
+                return b.jpg.getPath().compareTo(a.jpg.getPath());
+            }
+        });
+        Logger.d("card photos: " + all.size() + " listed in " + (SystemClock.elapsedRealtime() - t0) + " ms");
+        return all;
+    }
+
+    /**
+     * The shots and blend modes a saved stack was made from, from its record (.JSN), to open it as the stack again;
+     * null if there is no usable record. The ids are 0: only file and mode count.
+     */
+    static Stack.Layer[] layers(File jpg) {
+        try {
+            org.json.JSONArray a = new JSONObject(readText(sibling(jpg, ".JSN"))).getJSONArray("layers");
+            Stack.Layer[] ls = new Stack.Layer[a.length()];
+            for (int i = 0; i < ls.length; i++) {
+                JSONObject l = a.getJSONObject(i);
+                String file = l.getString("file");
+                if (file.toUpperCase().endsWith(".JPG"))
+                    file = file.substring(0, file.length() - 4);  // layers are named without extension
+                int mode = java.util.Arrays.asList(Blend.NAMES).indexOf(l.getString("mode"));
+                if (mode < 0)
+                    return null;
+                ls[i] = new Stack.Layer(0, file, mode);
+            }
+            return ls.length == 0 ? null : ls;
+        } catch (Throwable t) {
+            Logger.w("no stack record for " + jpg, t);
+            return null;
+        }
+    }
+
     /** A screen-sized picture of a saved stack, or null. Slow without a preview: call it off the main thread. */
     static Bitmap load(File jpg) {
         return load(jpg, 1000);
@@ -169,6 +219,8 @@ final class SavedStacks {
     static Bitmap load(File jpg, int minWidth) {
         long t0 = SystemClock.elapsedRealtime();
         File thm = sibling(jpg, ".THM");
+        // without our preview: the one the camera embeds, if this is a camera photo (the first-layer picker)
+        byte[] embedded = thm.exists() ? null : CardImages.previewBytes(jpg);
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inPreferredConfig = Bitmap.Config.ARGB_8888;
         Bitmap b = null;
@@ -176,20 +228,24 @@ final class SavedStacks {
             File src = thm.exists() ? thm : jpg;
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(src.getPath(), bounds);
+            if (embedded != null)
+                BitmapFactory.decodeByteArray(embedded, 0, embedded.length, bounds);
+            else
+                BitmapFactory.decodeFile(src.getPath(), bounds);
             // no wider than needed: 1/8 of a 24 MP save; the 1616x1080 saves of 0.4.x were decoded whole (7 MB) and
             // ran out of memory next to a running save (0.6.4)
             o.inSampleSize = 1;
             while (o.inSampleSize < 8 && bounds.outWidth / (o.inSampleSize * 2) >= minWidth)
                 o.inSampleSize *= 2;
-            if (src == jpg)
+            if (src == jpg && embedded == null)
                 while (bounds.outWidth / o.inSampleSize > 1000)
                     o.inSampleSize *= 2;
-            b = BitmapFactory.decodeFile(src.getPath(), o);
+            b = embedded != null ? BitmapFactory.decodeByteArray(embedded, 0, embedded.length, o)
+                    : BitmapFactory.decodeFile(src.getPath(), o);
         } catch (OutOfMemoryError e) {
             Logger.e("out of memory showing " + jpg, e);
         }
-        Logger.d("viewer: " + jpg.getName() + (thm.exists() ? " (preview)" : " (decoded)") + " /" + o.inSampleSize
+        Logger.d("viewer: " + jpg.getName() + (thm.exists() ? " (preview)" : embedded != null ? " (embedded)" : " (decoded)") + " /" + o.inSampleSize
                 + " -> " + (b == null ? "null" : b.getWidth() + "x" + b.getHeight()) + " in "
                 + (SystemClock.elapsedRealtime() - t0) + " ms");
         return b;

@@ -44,6 +44,10 @@ public final class CardImages {
             Logger.w("no JPEG for " + path);
             return null;
         }
+        return previewBytes(jpeg);
+    }
+
+    static byte[] previewBytes(File jpeg) {
         RandomAccessFile f = null;
         try {
             f = new RandomAccessFile(jpeg, "r");

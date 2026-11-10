@@ -188,6 +188,15 @@ public final class Blend {
         return "-" + whole + (rest == 0 ? "" : rest == 1 ? ".3" : ".7") + " EV";
     }
 
+    /** How many of these output pixels are pure white: with the film shoulder, only where the layers added up far past white. */
+    public static int countWhite(int[] argb, int count) {
+        int n = 0;
+        for (int i = 0; i < count; i++)
+            if (argb[i] == 0xFFFFFFFF)
+                n++;
+        return n;
+    }
+
     /** Composite -> opaque 0xAARRGGBB pixels through an output() table. */
     public static void toArgb(char[] comp, int count, byte[] out8, int[] argb) {
         for (int i = 0, j = 0; i < count; i++, j += 3)

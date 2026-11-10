@@ -23,6 +23,15 @@
   in mixed modes also has "as shot"), and the picture updates when the ghost thread has blended the previews again.
   The stack keeps the mode chosen last. Film exposure was set when the shots were taken, so shots taken for
   Lighten may come out bright in Film. `Stack.setModes` gives changed layers new ids; the first keeps its id.
+- **First layer from the card**: Settings, "First layer" opens the grid on the camera's photos (`DCIM/*/*.JPG`,
+  newest first by folder and name, thumbnails from the embedded preview); OK makes one the stack's first layer.
+  Only with an empty stack. "No layers yet" now points to it.
+- **Open a saved stack as the stack again**: C2 in the full-screen view reads the stack record (`.JSN`) and adds its
+  shots and modes as the current stack, if the stack is empty and all shots are still on the card. Finish it in
+  another blend mode or add layers; saving makes a new `MEXnnnnn`, the old one stays.
+- **Burnt-out warning**: for a Film stack the info line (and the finish screen) shows "burnt out n%" when 3 % or
+  more of the ghost is pure white. With the film shoulder one white layer stays below white, so this only counts
+  where the layers added up far past it.
 - **A failed save is retried when the app is opened again**, as its message says. Before, the next shot retried at
   once, so one passing problem could use up both tries within seconds.
 

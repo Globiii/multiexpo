@@ -100,6 +100,13 @@ public class BlendTest {
         check(Math.abs(stack(Blend.DARKEN, 200, 50, 120) - lin[50]) <= lin[50] / 50, "darken keeps the darkest");
         check(Math.abs(stack(Blend.LIGHTEN, 50, 200, 120) - lin[200]) <= lin[200] / 50, "lighten keeps the brightest");
 
+        // clipping: one white layer stays below white through the shoulder, three on top of each other burn out
+        char[] one = { Blend.ONE, Blend.ONE, Blend.ONE }, three = { 3 * Blend.ONE, 3 * Blend.ONE, 3 * Blend.ONE };
+        int[] px1 = new int[1], px3 = new int[1];
+        Blend.toArgb(one, 1, Blend.output(true), px1);
+        Blend.toArgb(three, 1, Blend.output(true), px3);
+        check(Blend.countWhite(px1, 1) == 0 && Blend.countWhite(px3, 1) == 1, "countWhite: only the burnt-out pixel");
+
         // the first layer is copied whatever the mode
         check(stack(Blend.DARKEN, 200) == lin[200] && stack(Blend.AVERAGE, 200) == lin[200], "first layer copied");
 

@@ -44,6 +44,9 @@ public class GridScreen extends FilmView {
     private final Paint exact = new Paint();
     private final RectF r = new RectF();
 
+    private String title = "", emptyText = "";
+    private String[] legend = new String[0];
+
     private final HandlerThread thread = new HandlerThread("MultiExpoGrid");
     private final Handler worker;
     private List<SavedStacks.Entry> entries;
@@ -89,6 +92,13 @@ public class GridScreen extends FilmView {
         savePercent = percent;
         if (entries != null && !entries.isEmpty() && !entries.get(0).saved())
             invalidate();
+    }
+
+    /** What the grid shows: the saved stacks, or the card's photos to pick a first layer from. */
+    public void setLabels(String title, String emptyText, String... legend) {
+        this.title = title;
+        this.emptyText = emptyText;
+        this.legend = legend;
     }
 
     /** Shows the list (null: still loading) with this one selected. */
@@ -163,7 +173,7 @@ public class GridScreen extends FilmView {
         c.drawColor(Theme.BLACK);
         int n = entries == null ? 0 : entries.size();
         c.drawRect(0, 0, w, 54, band);
-        c.drawText("SAVED STACKS", 16, 24, titleP);
+        c.drawText(title, 16, 24, titleP);
         if (n > 0) {
             String count = (selected + 1) + " / " + n;
             c.drawText(count, w - 16 - titleP.measureText(count), 24, titleP);
@@ -173,14 +183,13 @@ public class GridScreen extends FilmView {
             c.drawText(entries == null ? "Loading..." : "", 16, 46, infoP);
         }
 
-        String[] legend = n > 0 ? new String[] { "LR|Browse", "UD|Row", "OK|Open", "TRASH|Delete", "C1|Close",
-                "MENU|Back" } : new String[] { "MENU|Back" };
+        String[] legend = n > 0 ? this.legend : new String[] { "MENU|Back" };
         // the band grows with the legend: six items need two lines in the finder
         int legendTop = h - Theme.legend(null, 16, w - 16, 0, legend) * Theme.LEGEND_LINE - 12;
         c.drawRect(0, legendTop, w, h, band);
         Theme.legendAtBottom(c, 16, w - 16, h - 8, legend);
         if (entries != null && n == 0) {
-            String t = "No saved stacks on the card yet.";
+            String t = emptyText;
             c.drawText(t, (w - emptyP.measureText(t)) / 2, h / 2f, emptyP);
             return;
         }

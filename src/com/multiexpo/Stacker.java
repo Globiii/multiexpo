@@ -36,8 +36,11 @@ import java.io.RandomAccessFile;
  */
 public final class Stacker {
     public interface Listener {
-        /** A new ghost (the composite at screen size), or null for an empty stack. */
-        void onGhost(Bitmap ghost, int layers);
+        /**
+         * A new ghost (the composite at screen size), or null for an empty stack.
+         * @param burntPercent how much of a Film stack is burnt out to pure white, 0 for other stacks
+         */
+        void onGhost(Bitmap ghost, int layers, int burntPercent);
 
         /** A save moved on; percent is the running save's, -1 if none. */
         void onProgress(int percent);
@@ -194,18 +197,20 @@ public final class Stacker {
 
     private void publishGhost(Stack.Layer[] layers) {
         if (ghostComp == null || ghostIds.length == 0) {
-            postGhost(null, 0);
+            postGhost(null, 0, 0);
             return;
         }
         long t0 = SystemClock.elapsedRealtime();
         int[] px = new int[gw * gh];
-        Blend.toArgb(ghostComp, gw * gh, Blend.output(Stack.shoulder(layers, ghostIds.length)), px);
+        boolean film = Stack.shoulder(layers, ghostIds.length);
+        Blend.toArgb(ghostComp, gw * gh, Blend.output(film), px);
+        int burnt = film ? Blend.countWhite(px, gw * gh) * 100 / (gw * gh) : 0;
         Bitmap b = Bitmap.createBitmap(px, gw, gh, Bitmap.Config.ARGB_8888);
         Logger.d("ghost: " + ghostIds.length + " layers published in " + (SystemClock.elapsedRealtime() - t0) + " ms");
-        postGhost(b, ghostIds.length);
+        postGhost(b, ghostIds.length, burnt);
     }
 
-    private void postGhost(final Bitmap b, final int layers) {
+    private void postGhost(final Bitmap b, final int layers, final int burnt) {
         main.post(new Runnable() {
             public void run() {
                 if (closed) {
@@ -213,7 +218,7 @@ public final class Stacker {
                         b.recycle();
                     return;
                 }
-                listener.onGhost(b, layers);
+                listener.onGhost(b, layers, burnt);
             }
         });
     }

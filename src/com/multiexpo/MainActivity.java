@@ -52,13 +52,14 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int[] OPACITY = { 25, 50, 75 };
     private static final String PREF_BLEND_MODE = "blendMode";
     private static final String PREF_FILM_LAYERS = "filmLayers";
-    private static final String[] SETTING_LABELS = { "Ghost", "Film layers", "Saved stacks" };
+    private static final String[] SETTING_LABELS = { "Ghost", "Film layers", "First layer", "Saved stacks" };
     private static final String[] SETTING_HINTS = {
             "The stack so far, see-through over live view. Up/down on the shooting screen set how strong.",
             "Film darkens each layer so this many layers add up to one normal exposure. In M with a fixed "
                     + "ISO, set it yourself.",
+            "Start a stack with a photo that is already on the card instead of a new shot.",
             "Your saved stacks as a grid, newest first. Centre opens it here, C1 while shooting." };
-    private static final int ROW_GHOST = 0, ROW_FILM = 1, ROW_SAVED = 2;
+    private static final int ROW_GHOST = 0, ROW_FILM = 1, ROW_FIRST = 2, ROW_SAVED = 3;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
     /**
@@ -69,7 +70,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             "C1|Stacks", "C2|Clean view", "Fn|Settings", "MENU|Exit" };
     /** MENU must be pressed again within this time to leave during a save. */
     private static final int CONFIRM_MS = 4000;
-    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3, GRID = 4;
+    /** PICK is the grid again, showing the card's photos to choose a first layer from. */
+    private static final int SHOOTING = 0, FINISH = 1, VIEWER = 2, MODES = 3, GRID = 4, PICK = 5;
+    /** The info line warns when this much of a Film stack is burnt out to white. */
+    private static final int BURNT_WARN_PERCENT = 3;
     private static final String[] FINISH_OPTIONS = { "Save", "Keep shooting", "Discard" };
     private static final int SAVED_MESSAGE_MS = 8000;
     /** The auto power-off hold is renewed this often while saving (Recipe Lab: every minute). */
@@ -106,6 +110,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int finishMode;
     /** The finish screen's picture is being blended again after a mode change. */
     private boolean finishUpdating;
+    /** How much of the Film stack so far is pure white (from the ghost), 0 for other stacks. */
+    private int burntPercent;
     /** The saved stack Trash was pressed on once; a second press on it deletes it. */
     private File deleteAsked;
     /** C2: only live view, no info line, legend or ghost; C2 again, MENU or any other button brings them back. */
@@ -421,7 +427,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void renderSettings() {
         settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off",
-                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")", "Open" },
+                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")", "Pick", "Open" },
                 SETTING_HINTS, settingsRow, SHOOTING_KEYS);
     }
 
@@ -448,6 +454,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                     ghostPrefs.edit().putInt(PREF_FILM_LAYERS, filmLayers).commit();
                     Logger.i("film layers " + (filmLayers == 0 ? "off" : String.valueOf(filmLayers)));
                     applyFilmExposure();
+                } else if (settingsRow == ROW_FIRST) {
+                    openPicker();
+                    return true;
                 } else {
                     openViewer();
                     return true;
@@ -457,6 +466,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             case ScalarInput.ISV_KEY_ENTER:
                 if (settingsRow == ROW_SAVED)
                     openViewer();
+                else if (settingsRow == ROW_FIRST)
+                    openPicker();
                 else
                     settings.setVisibility(View.GONE);
                 return true;
@@ -571,8 +582,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         updateInfo();
     }
 
-    public void onGhost(Bitmap b, int layers) {
+    public void onGhost(Bitmap b, int layers, int burnt) {
         ghost.setBitmap(b);
+        burntPercent = burnt;
         if (screen == FINISH) {  // the mode was changed there: show the new blend
             finishUpdating = false;
             picture.setPicture(ghost.copyBitmap());
@@ -586,7 +598,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** Centre: the finish screen, the whole composite with Save / Keep shooting / Discard. */
     private void openFinish() {
         if (stack.size() == 0) {
-            showMessage("No layers yet.");
+            showMessage("No layers yet. Fn: start from a photo on the card.");
             return;
         }
         if (!awaitingFile.isEmpty()) {
@@ -609,7 +621,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private void renderFinish() {
         int n = stack.size();
         String info = n + (n == 1 ? " layer" : " layers") + "  ·  " + modesOf(stack.snapshot())
-                + (finishUpdating ? "  ·  blending..." : "");
+                + (finishUpdating ? "  ·  blending..." : burntPercent >= BURNT_WARN_PERCENT ? "  ·  burnt out "
+                        + burntPercent + "%" : "");
         if (confirmDiscard)
             picture.setCaptions("Discard this stack?", info + "  ·  the single shots stay on the card",
                     new String[] { "Delete " + n + (n == 1 ? " layer" : " layers"), "Cancel" }, finishChoice,
@@ -703,9 +716,81 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private void openViewer() {
         settings.setVisibility(View.GONE);
         screen = GRID;
+        grid.setLabels("SAVED STACKS", "No saved stacks on the card yet.", "LR|Browse", "UD|Row", "OK|Open",
+                "TRASH|Delete", "C1|Close", "MENU|Back");
         grid.setEntries(null, 0);
         grid.setVisibility(View.VISIBLE);
         reloadGrid(0);
+    }
+
+    /** Fn, First layer: the card's photos as a grid, newest first; OK makes the chosen one the stack's first layer. */
+    private void openPicker() {
+        if (stack.size() > 0 || !awaitingFile.isEmpty()) {
+            showMessage("The stack already has layers. Finish or discard it first.");
+            return;
+        }
+        settings.setVisibility(View.GONE);
+        screen = PICK;
+        grid.setLabels("FIRST LAYER", "No photos on the card.", "LR|Browse", "UD|Row", "OK|Use", "MENU|Back");
+        grid.setEntries(null, 0);
+        grid.setVisibility(View.VISIBLE);
+        final int load = ++viewerLoad;
+        viewerWorker.removeCallbacksAndMessages(null);
+        viewerWorker.post(new Runnable() {
+            public void run() {
+                final java.util.List<SavedStacks.Entry> list = SavedStacks.photos();
+                handler.post(new Runnable() {
+                    public void run() {
+                        if (load == viewerLoad && screen == PICK)
+                            grid.setEntries(list, 0);
+                    }
+                });
+            }
+        });
+    }
+
+    /** OK in the picker: this photo is the first layer, in the blend mode chosen for the next shot. */
+    private void pickFirstLayer() {
+        java.util.List<SavedStacks.Entry> list = grid.entries();
+        if (list == null || list.isEmpty())
+            return;
+        SavedStacks.Entry e = list.get(grid.selected());
+        closeScreen();
+        addLayer("DCIM/" + e.folder + "/" + e.name());  // as the camera reports a shot: no extension
+        if (stack.size() == 1)
+            showMessage(e.name() + " is the first layer.");
+    }
+
+    /** C2 in the full-screen view: the saved stack's shots become the stack again, to blend or extend it anew. */
+    private void openAsStack() {
+        SavedStacks.Entry e = grid.entries().get(viewerIndex);
+        if (stack.size() > 0 || !awaitingFile.isEmpty()) {
+            showMessage("The stack already has layers. Finish or discard it first.");
+            return;
+        }
+        Stack.Layer[] ls = SavedStacks.layers(e.jpg);
+        if (ls == null) {
+            showMessage(e.name() + " has no record of its shots.");
+            return;
+        }
+        for (Stack.Layer l : ls)
+            if (CardImages.jpegFor(l.file) == null) {
+                showMessage(l.file.substring(l.file.lastIndexOf('/') + 1) + " is no longer on the card.");
+                return;
+            }
+        try {
+            for (Stack.Layer l : ls)
+                stack.add(l.file, l.mode);
+            Logger.i(e.name() + " opened as the stack: " + stack.describe());
+            showMessage(e.name() + " opened as the stack (" + ls.length + " layers). Centre to finish it again.");
+        } catch (IOException ex) {
+            Logger.e("saving the stack failed", ex);
+            showMessage("Could not save the stack: " + ex.getMessage());
+        }
+        stackSize = null;
+        closeScreen();
+        stacker.sync();
+        updateInfo();
     }
 
     /** Lists the stacks again (saved and still to be saved) on the viewer's worker, then selects this one. */
@@ -760,7 +845,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         final String title = e.name() + "   " + (viewerIndex + 1) + " / " + list.size();
         final String info = "MULTIEXP/" + e.jpg.getParentFile().getName() + "  ·  " + e.describe();
         picture.setPicture(null);
-        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "TRASH|Delete", "C1|Close", "MENU|Grid");
+        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "C2|Open as stack", "TRASH|Delete", "C1|Close", "MENU|Grid");
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
@@ -774,7 +859,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                         }
                         picture.setPicture(b);
                         picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
-                                "LR|Browse", "OK|Grid", "TRASH|Delete", "C1|Close", "MENU|Grid");
+                                "LR|Browse", "OK|Grid", "C2|Open as stack", "TRASH|Delete", "C1|Close", "MENU|Grid");
                     }
                 });
             }
@@ -838,6 +923,22 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             }
             return true;
         }
+        if (screen == PICK) {
+            if (dir != 0) {
+                grid.move(dir, 0);
+            } else if (scanCode == ScalarInput.ISV_KEY_UP || scanCode == ScalarInput.ISV_KEY_DOWN) {
+                grid.move(0, scanCode == ScalarInput.ISV_KEY_DOWN ? 1 : -1);
+            } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
+                pickFirstLayer();
+            } else if (scanCode == ScalarInput.ISV_KEY_FN) {
+                closeScreen();
+            } else if (scanCode == ScalarInput.ISV_KEY_S1_1 || scanCode == ScalarInput.ISV_KEY_S1_2
+                    || scanCode == ScalarInput.ISV_KEY_S2) {
+                closeScreen();
+                return false;  // back to shooting at once
+            }
+            return true;
+        }
         if (screen == GRID) {
             if (dir != 0) {
                 grid.move(dir, 0);
@@ -872,6 +973,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 backToGrid();
             } else if (scanCode == ScalarInput.ISV_KEY_DELETE) {
                 deleteSaved(viewerIndex);
+            } else if (scanCode == ScalarInput.ISV_KEY_CUSTOM2) {
+                openAsStack();
             } else if (scanCode == ScalarInput.ISV_KEY_FN || scanCode == ScalarInput.ISV_KEY_CUSTOM1) {
                 closeScreen();
             }
@@ -1180,6 +1283,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             s.append(" ").append(Blend.filmHint(filmLayers - 1))
                     .append(!full ? "" : camera != null && camera.manualExposure() ? " by hand" : " auto");
         s.append("  ·  ").append(full ? "ghost " : "").append(ghostOn ? OPACITY[opacityStep] + "%" : "off");
+        if (burntPercent >= BURNT_WARN_PERCENT)
+            s.append("  ·  ").append(full ? "burnt out " : "burnt ").append(burntPercent).append("%");
         return s.toString();
     }
 
