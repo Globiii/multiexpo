@@ -19,6 +19,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Builds the stack's images on two worker threads, so live view and the keys never wait:
@@ -54,6 +56,8 @@ public final class Stacker {
     /** Rows per strip at full resolution: 6000 x 32 is 2.3 MB of strip buffers in the 24 MB heap. */
     private static final int STRIP = 32;
     private static final int JPEG_QUALITY = 92;
+    /** Rows the ghost is blended and published in at a time. */
+    private static final int GHOST_BAND = 32;
     /** A save is not started with less than this free on the card (a 24 MP save is 10-15 MB, plus its extras). */
     private static final long MIN_SAVE_BYTES = 40L * 1024 * 1024;
 
@@ -180,15 +184,31 @@ public final class Stacker {
             Logger.w("ghost: layer " + n + " is " + w + "x" + h + ", the stack " + gw + "x" + gh);
             return false;
         }
-        int[] px = new int[w * h];
-        b.getPixels(px, 0, w, 0, 0, w, h);
+        // The heap is 24 MB and bitmaps live in it: the previous composite (for Undo) is kept only if there is room
+        // for a second one; otherwise this layer is blended into the current composite in place (0.9.0: out of
+        // memory here when the finish screen changed the blend mode).
+        char[] base = n > 1 ? ghostComp : null, next;
+        ghostPrev = null;  // the one before the previous goes first: at most two composites at a time
+        ghostPrevIds = null;
+        try {
+            next = new char[w * h * 3];
+            ghostPrev = ghostComp;
+            ghostPrevIds = ghostIds;
+        } catch (OutOfMemoryError e) {
+            Logger.w("ghost: memory short, no Undo composite for layer " + n);
+            next = ghostComp != null && ghostComp.length == w * h * 3 ? ghostComp : new char[w * h * 3];
+        }
+        int[] band = new int[w * GHOST_BAND];
+        char[] strip = new char[w * GHOST_BAND * 3];
+        for (int y = 0; y < h; y += GHOST_BAND) {
+            int rows = Math.min(GHOST_BAND, h - y), count = w * rows, at = y * w * 3;
+            b.getPixels(band, 0, w, 0, y, w, rows);
+            if (base != null)
+                System.arraycopy(base, at, strip, 0, count * 3);
+            Blend.apply(layer.mode, n, band, count, strip);
+            System.arraycopy(strip, 0, next, at, count * 3);
+        }
         b.recycle();
-        ghostPrev = ghostComp;
-        ghostPrevIds = ghostIds;
-        char[] next = new char[w * h * 3];
-        if (ghostComp != null && n > 1)
-            System.arraycopy(ghostComp, 0, next, 0, next.length);
-        Blend.apply(layer.mode, n, px, w * h, next);
         ghostComp = next;
         Logger.d("ghost: layer " + n + " " + Blend.NAMES[layer.mode] + " decode " + (t1 - t0) + " ms, blend "
                 + (SystemClock.elapsedRealtime() - t1) + " ms");
@@ -201,11 +221,21 @@ public final class Stacker {
             return;
         }
         long t0 = SystemClock.elapsedRealtime();
-        int[] px = new int[gw * gh];
         boolean film = Stack.shoulder(layers, ghostIds.length);
-        Blend.toArgb(ghostComp, gw * gh, Blend.output(film), px);
-        int burnt = film ? Blend.countWhite(px, gw * gh) * 100 / (gw * gh) : 0;
-        Bitmap b = Bitmap.createBitmap(px, gw, gh, Bitmap.Config.ARGB_8888);
+        byte[] out8 = Blend.output(film);
+        Bitmap b = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888);
+        int[] band = new int[gw * GHOST_BAND];
+        char[] strip = new char[gw * GHOST_BAND * 3];
+        int white = 0;
+        for (int y = 0; y < gh; y += GHOST_BAND) {  // in bands: no second full-size pixel array
+            int rows = Math.min(GHOST_BAND, gh - y), count = gw * rows;
+            System.arraycopy(ghostComp, y * gw * 3, strip, 0, count * 3);
+            Blend.toArgb(strip, count, out8, band);
+            if (film)
+                white += Blend.countWhite(band, count);
+            b.setPixels(band, 0, gw, 0, y, gw, rows);
+        }
+        int burnt = white * 100 / (gw * gh);
         Logger.d("ghost: " + ghostIds.length + " layers published in " + (SystemClock.elapsedRealtime() - t0) + " ms");
         postGhost(b, ghostIds.length, burnt);
     }
@@ -308,79 +338,73 @@ public final class Stacker {
             if (startRow > 0) {
                 tmp = partial;
                 file = new File(tmp.getParentFile(), tmp.getName().replace(".TMP", ".JPG"));
-                RandomAccessFile cut = new RandomAccessFile(tmp, "rw");
-                try {
-                    cut.setLength(job.bytes);  // drop what was written after the checkpoint
-                } finally {
-                    cut.close();
-                }
                 Logger.i("save " + job.id + ": continuing " + tmp.getName() + " at row " + startRow + " of " + h);
             } else {
                 file = freeName(root, dir);
                 // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
                 tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
             }
-            FileOutputStream fos = new FileOutputStream(tmp, startRow > 0);
-            long tDecode = 0, tBlend = 0, tOutput = 0, tEncode = 0;
+            // Written through a RandomAccessFile: a continued save starts writing at its checkpoint, over whatever
+            // was written after it. Cutting the file there instead failed on the camera's card (0.9.0: ftruncate
+            // EINVAL). The rows are the same as before, so the old bytes are simply written again.
+            final RandomAccessFile raf = new RandomAccessFile(tmp, "rw");
+            long tEncode = 0, tWait = 0;
+            long[] times = new long[3];  // decode, blend, to sRGB: counted by the decode thread
             JpegWriter jpeg;
+            StripSource source = null;
             try {
-                OutputStream out = new BufferedOutputStream(fos, 1 << 16);
+                raf.seek(startRow > 0 ? job.bytes : 0);
+                OutputStream out = new BufferedOutputStream(new OutputStream() {
+                    public void write(int b) throws IOException { raf.write(b); }
+                    public void write(byte[] b, int off, int len) throws IOException { raf.write(b, off, len); }
+                }, 1 << 16);
                 jpeg = startRow > 0 ? JpegWriter.resume(out, w, h, JPEG_QUALITY, startRow)
                         : new JpegWriter(out, w, h, JPEG_QUALITY, exif);
-                byte[] out8 = Blend.output(Stack.shoulder(layers, n));
-                char[] comp = new char[w * STRIP * 3];
-                int[] px = new int[w * STRIP];
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                Rect r = new Rect();
+                source = new StripSource(decs, layers, w, h, startRow, times);
                 int lastPercent = -1;
                 for (int y = startRow; y < h; y += STRIP) {
-                    if (stopped()) {
+                    int rows = Math.min(STRIP, h - y);
+                    long a = SystemClock.elapsedRealtime();
+                    int[] px = source.take();
+                    if (px == null) {  // the app was left
                         keepTmp = true;  // the job stays queued and goes on from its last checkpoint
                         if (y > startRow)
                             try {
-                                checkpoint(job, jpeg, out, fos, tmp);
+                                checkpoint(job, jpeg, out, raf, tmp);
                             } catch (IOException e) {
                                 Logger.w("save " + job.id + ": no checkpoint on leaving", e);
                             }
                         throw new IOException("app left while saving");
                     }
-                    int rows = Math.min(STRIP, h - y);
-                    r.set(0, y, w, y + rows);
-                    for (int i = 0; i < n; i++) {
-                        long a = SystemClock.elapsedRealtime();
-                        Bitmap strip = decs[i].decodeRegion(r, o);
-                        strip.getPixels(px, 0, w, 0, 0, w, rows);
-                        strip.recycle();
-                        long b = SystemClock.elapsedRealtime();
-                        Blend.apply(layers[i].mode, i + 1, px, w * rows, comp);
-                        tDecode += b - a;
-                        tBlend += SystemClock.elapsedRealtime() - b;
-                    }
-                    long a = SystemClock.elapsedRealtime();
-                    Blend.toArgb(comp, w * rows, out8, px);
                     long b = SystemClock.elapsedRealtime();
                     jpeg.write(px, 0, rows);
-                    tOutput += b - a;
+                    source.giveBack(px);
+                    tWait += b - a;
                     tEncode += SystemClock.elapsedRealtime() - b;
                     int percent = (int) ((long) (y + rows) * 100 / h);
                     if (percent != lastPercent) {
                         if (percent / 25 != lastPercent / 25 && lastPercent >= 0)
                             Logger.d("save " + job.id + ": " + percent + "% after "
-                                    + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend "
-                                    + tBlend + ", to sRGB " + tOutput + ", encode " + tEncode + ")");
+                                    + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + times[0] + ", blend "
+                                    + times[1] + ", to sRGB " + times[2] + ", encode " + tEncode + ", waited "
+                                    + tWait + ")");
                         if (percent / 10 != lastPercent / 10 && y + rows < h)
-                            checkpoint(job, jpeg, out, fos, tmp);  // a power cut costs at most a tenth
+                            checkpoint(job, jpeg, out, raf, tmp);  // a power cut costs at most a tenth
                         lastPercent = percent;
                         progress(percent);
                     }
                 }
                 jpeg.finish();
                 out.flush();
-                fos.getFD().sync();
+                if (raf.length() > raf.getFilePointer())  // cannot happen with the same rows; never leave a tail
+                    throw new IOException("the unfinished file is longer than the save");
+                raf.getFD().sync();
             } finally {
-                fos.close();
+                if (source != null)
+                    source.close();  // before the decoders it reads from are recycled
+                raf.close();
             }
+            long tDecode = times[0], tBlend = times[1], tOutput = times[2];
             if (!tmp.renameTo(file))
                 throw new IOException("rename " + tmp + " failed");
             tmp = null;
@@ -392,7 +416,7 @@ public final class Stacker {
                     + file.length() / 1024 + " KB, EXIF " + (exif == null ? "none" : exif.length + " bytes") + " in "
                     + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend " + tBlend
                     + ", to sRGB " + tOutput + ", encode " + tEncode + " of which colour " + jpeg.colourMs()
-                    + ")");
+                    + ", waited " + tWait + ")");
             stack.jobDone(job);
             final File saved = file;
             final int count = n;
@@ -432,14 +456,122 @@ public final class Stacker {
     }
 
     /** Makes the rows written so far safe on the card and records them: after a stop the save goes on from here. */
-    private void checkpoint(Stack.SaveJob job, JpegWriter jpeg, OutputStream out, FileOutputStream fos, File tmp)
+    private void checkpoint(Stack.SaveJob job, JpegWriter jpeg, OutputStream out, RandomAccessFile raf, File tmp)
             throws IOException {
         int rows = jpeg.checkpoint();
         out.flush();
-        fos.getFD().sync();
-        stack.checkpoint(job, tmp.getPath(), rows, tmp.length(), JPEG_QUALITY);
+        raf.getFD().sync();
+        stack.checkpoint(job, tmp.getPath(), rows, raf.getFilePointer(), JPEG_QUALITY);
     }
 
+    /**
+     * Decodes and blends a save's strips on a thread of its own, one strip ahead of the encoder: the camera has four
+     * cores (0.9.0 log) and decode + blend took as long as the encode, one after the other on one core. Two pixel
+     * buffers go round between the two threads (free -> filled here -> ready -> encoded -> free).
+     */
+    private final class StripSource implements Runnable {
+        private final ArrayBlockingQueue<int[]> ready = new ArrayBlockingQueue<int[]>(1);
+        private final ArrayBlockingQueue<int[]> free = new ArrayBlockingQueue<int[]>(2);
+        private final Thread thread = new Thread(this, "MultiExpoDecode");
+        private final BitmapRegionDecoder[] decs;
+        private final Stack.Layer[] layers;
+        private final int w, h, startRow;
+        private final long[] times;
+        private volatile boolean cancelled;
+        private volatile Throwable failure;
+
+        StripSource(BitmapRegionDecoder[] decs, Stack.Layer[] layers, int w, int h, int startRow, long[] times) {
+            this.decs = decs;
+            this.layers = layers;
+            this.w = w;
+            this.h = h;
+            this.startRow = startRow;
+            this.times = times;
+            free.add(new int[w * STRIP]);
+            free.add(new int[w * STRIP]);
+            thread.start();
+        }
+
+        public void run() {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+            try {
+                byte[] out8 = Blend.output(Stack.shoulder(layers, layers.length));
+                char[] comp = new char[w * STRIP * 3];
+                int[] px = new int[w * STRIP];
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Rect r = new Rect();
+                for (int y = startRow; y < h && !cancelled; y += STRIP) {
+                    int rows = Math.min(STRIP, h - y);
+                    r.set(0, y, w, y + rows);
+                    for (int i = 0; i < layers.length; i++) {
+                        long a = SystemClock.elapsedRealtime();
+                        Bitmap strip = decs[i].decodeRegion(r, o);
+                        strip.getPixels(px, 0, w, 0, 0, w, rows);
+                        strip.recycle();
+                        long b = SystemClock.elapsedRealtime();
+                        Blend.apply(layers[i].mode, i + 1, px, w * rows, comp);
+                        times[0] += b - a;
+                        times[1] += SystemClock.elapsedRealtime() - b;
+                    }
+                    int[] out = null;
+                    while (out == null && !cancelled)
+                        out = free.poll(200, TimeUnit.MILLISECONDS);
+                    if (out == null)
+                        return;
+                    long a = SystemClock.elapsedRealtime();
+                    Blend.toArgb(comp, w * rows, out8, out);
+                    times[2] += SystemClock.elapsedRealtime() - a;
+                    while (!cancelled && !ready.offer(out, 200, TimeUnit.MILLISECONDS)) {
+                        // the encoder is behind: wait for it
+                    }
+                }
+            } catch (Throwable t) {
+                failure = t;
+            }
+        }
+
+        /** The next strip's pixels, in order; null when the app was left. Fails with what the thread failed with. */
+        int[] take() throws IOException {
+            while (true) {
+                if (stopped())
+                    return null;
+                int[] px;
+                try {
+                    px = ready.poll(200, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    throw new IOException("interrupted while saving");
+                }
+                if (px != null)
+                    return px;
+                Throwable t = failure;
+                if (t instanceof OutOfMemoryError)
+                    throw (OutOfMemoryError) t;
+                if (t instanceof IOException)
+                    throw (IOException) t;
+                if (t != null)
+                    throw new IOException("decoding failed: " + t);
+                if (!thread.isAlive() && ready.isEmpty())
+                    throw new IOException("the decode thread ended early");
+            }
+        }
+
+        void giveBack(int[] px) {
+            free.offer(px);
+        }
+
+        /** Stops the thread and waits for it: it must be gone before its decoders are recycled. */
+        void close() {
+            cancelled = true;
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                // leaving anyway
+            }
+        }
+    }
+
+    /**
     /**
      * A save that fails twice is given up (the shots stay on the card), so one bad stack cannot block all others.
      * @return true to go on with the next save, false to stop until the app is opened again (the job stays first)

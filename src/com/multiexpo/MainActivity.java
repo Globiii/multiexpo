@@ -1267,6 +1267,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 onImageStored(next, "");
             } else {
                 Logger.w("shot " + awaitingFile.peek() + ": no file reported and " + next + " not on the card");
+                if (seriesLeft > 0)  // a long exposure: the series waits for it, so look again
+                    handler.postDelayed(this, MISSING_FILE_MS);
             }
         }
     };
@@ -1287,12 +1289,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             int lost = awaitingFile.pollLast();
             Logger.w("shot " + lost + ": the camera reported no picture");
         }
-        if (seriesLeft > 0) {
-            if (ok)
-                handler.postDelayed(seriesNext, 400);  // after the blackout below: live view shows between the shots
-            else
-                endSeries("Series stopped: the camera took no picture.");
-        }
+        if (seriesLeft > 0 && !ok)
+            endSeries("Series stopped: the camera took no picture.");
         // A short dark gap after the shot, like a mirror blackout, then live view again.
         handler.postDelayed(new Runnable() {
             public void run() { blackout.setVisibility(View.GONE); }
@@ -1316,6 +1314,12 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (leaving && awaitingFile.isEmpty()) {
             handler.removeCallbacks(leaveNow);
             handler.postDelayed(leaveNow, 300);  // RAW+JPEG may report the same name once more
+        }
+        // A series goes on when the picture is on the card: the camera reports the shutter when it opens, not when
+        // the exposure ends, so going by that fired the next shot into a 3 s exposure (0.9.0 log).
+        if (seriesLeft > 0 && awaitingFile.isEmpty()) {
+            handler.removeCallbacks(seriesNext);
+            handler.postDelayed(seriesNext, 300);
         }
         // The check belonged to this shot; the next shot waiting (if any) gets its own full wait.
         handler.removeCallbacks(checkMissingFile);

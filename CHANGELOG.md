@@ -1,5 +1,26 @@
 # MultiExpo changelog
 
+## 0.9.1 – what the first 0.9.0 camera log showed
+- User, on 0.9.0: the app seems slower overall. The log (three sessions, one save, a 3-shot series) does not show
+  it in anything that is timed: ghost preparation 769 ms (0.7.8: 705), preview decode 500 (586), ghost blend 455
+  (527), grid thumbnail 167 (150), viewer 110 (103), medians. The save ran at the old speed: 50 % after 59 s
+  (decode 12.0, blend 11.7, to sRGB 3.0, encode 28.2), so the encoder changes of 0.8.0 gained nothing measurable.
+  Drawing the screens is not timed. The log did show three real faults and one opening:
+- **Continuing a save failed**: `ftruncate failed: EINVAL` on the camera's card, counted as a failed save. The
+  unfinished file is no longer cut back: the save seeks to its checkpoint and writes on from there
+  (`RandomAccessFile`), the checkpoint records the write position instead of the file length.
+- **"Out of memory building the ghost"** when the finish screen changed the blend mode. `sdk=16` in the log: bitmaps
+  live in the 24 MB heap. The ghost is now blended and published in 32-row bands (no full-size pixel arrays, about
+  3.4 MB less at the peak), and the Undo composite is given up when there is no room for it (Undo then rebuilds
+  from the previews).
+- **A series fired the next shot into a running exposure**: the camera reports the shutter when it opens, not when
+  a 3.2 s exposure ends. The series now goes on when the last picture's file has arrived.
+- **The camera has 4 CPU cores** (logged since 0.8.0). A save now decodes and blends on a second thread, one strip
+  ahead of the encoder (`Stacker.StripSource`, +1.5 MB). Decode + blend + sRGB (53 s) and encode (56 s) ran one
+  after the other; side by side a 2-layer save should take about 60 s instead of 118. Not measured yet: the log
+  line of a save now ends with "waited n" (how long the encoder waited for strips).
+- The shooting overlay redraws only when something on it changed.
+
 ## 0.9.0 – new design (not yet camera-tested, never seen on a screen)
 - The redesign concept (`design/redesign-concept.html`) built into all screens. Drawn blind: there is no way to
   render the camera's views on the PC, so positions were worked out by arithmetic for both displays (853 and 640
