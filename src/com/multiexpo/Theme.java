@@ -56,6 +56,7 @@ public final class Theme {
     private static final Paint FILL = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Paint STROKE = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final RectF RECT = new RectF();
+    private static final Path PATH = new Path();
     static {
         STROKE.setStyle(Paint.Style.STROKE);
     }
@@ -80,7 +81,8 @@ public final class Theme {
     /** A small filled triangle centred at (cx, cy) pointing left (-1, 0), right (1, 0), up (0, -1) or down (0, 1). */
     public static void triangle(Canvas c, float cx, float cy, int dx, int dy, int color) {
         FILL.setColor(color);
-        Path t = new Path();
+        Path t = PATH;  // reused: no garbage from drawing
+        t.reset();
         float a = 5;
         if (dx != 0) {
             t.moveTo(cx + a * dx, cy);

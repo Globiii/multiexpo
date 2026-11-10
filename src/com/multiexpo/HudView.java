@@ -51,6 +51,8 @@ public class HudView extends FilmView {
 
     /** Top right: what is being saved, with a progress bar (percent -1: none). note "" hides both. */
     public void setSave(String note, int percent) {
+        if (note.equals(this.note) && percent == this.percent)
+            return;  // nothing new: no redraw (a redraw of this full-screen view redraws the ghost under it too)
         this.note = note;
         this.percent = percent;
         invalidate();
@@ -64,6 +66,10 @@ public class HudView extends FilmView {
      */
     public void set(String mode, String shutter, String aperture, String iso, String ghost, String layers,
             String blend, String extra, String warn) {
+        if (mode.equals(this.mode) && shutter.equals(this.shutter) && aperture.equals(this.aperture)
+                && iso.equals(this.iso) && ghost.equals(this.ghost) && layers.equals(this.layers)
+                && blend.equals(this.blend) && extra.equals(this.extra) && warn.equals(this.warn))
+            return;  // MainActivity.updateInfo() calls this on every event, mostly with the same values
         this.mode = mode;
         this.shutter = shutter;
         this.aperture = aperture;
