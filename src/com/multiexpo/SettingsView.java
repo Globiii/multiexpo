@@ -53,20 +53,20 @@ public class SettingsView extends FilmView {
         c.drawColor(Theme.BLACK);
         c.drawRect(0, 0, w, 54, scrim);
         c.drawText("SETTINGS", 24, 34, title);
-        float left = 24, right = w - 24, lineH = 46, top = 64;
+        float left = 24, right = w - 24, lineH = 40, top = 62;  // five rows (0.8.0) where four were 46 high
         for (int i = 0; i < labels.length; i++) {
             float y = top + i * lineH;
             if (i == selected) {
                 r.set(left, y, right, y + lineH - 6);
                 c.drawRect(r, box);
             }
-            c.drawText(labels[i], left + 16, y + 27, label);
+            c.drawText(labels[i], left + 16, y + 24, label);
             String v = values[i];
             float vx = right - 34 - value.measureText(v);
-            c.drawText(v, vx, y + 27, value);
+            c.drawText(v, vx, y + 24, value);
             if (i == selected) {
-                arrow(c, vx - 16, y + 21, -1);
-                arrow(c, right - 20, y + 21, +1);
+                arrow(c, vx - 16, y + 18, -1);
+                arrow(c, right - 20, y + 18, +1);
             }
         }
 

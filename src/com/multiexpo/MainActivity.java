@@ -52,14 +52,22 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int[] OPACITY = { 25, 50, 75 };
     private static final String PREF_BLEND_MODE = "blendMode";
     private static final String PREF_FILM_LAYERS = "filmLayers";
-    private static final String[] SETTING_LABELS = { "Ghost", "Film layers", "First layer", "Saved stacks" };
+    private static final String[] SETTING_LABELS = { "Ghost", "Film layers", "Series", "First layer", "Saved stacks" };
     private static final String[] SETTING_HINTS = {
             "The stack so far, see-through over live view. Up/down on the shooting screen set how strong.",
             "Film darkens each layer so this many layers add up to one normal exposure. In M with a fixed "
                     + "ISO, set it yourself.",
+            "One press of the shutter takes this many layers in a row, e.g. light trails with Lighten. Any "
+                    + "button stops it.",
             "Start a stack with a photo that is already on the card instead of a new shot.",
             "Your saved stacks as a grid, newest first. Centre opens it here, C1 while shooting." };
-    private static final int ROW_GHOST = 0, ROW_FILM = 1, ROW_FIRST = 2, ROW_SAVED = 3;
+    private static final int ROW_GHOST = 0, ROW_FILM = 1, ROW_SERIES = 2, ROW_FIRST = 3, ROW_SAVED = 4;
+    private static final String PREF_SERIES = "series";
+    /**
+     * "Series" choices: layers per shutter press. No more than 10: a save keeps one decoder per layer open (about
+     * 5 MB of native memory each, LEARNINGS.md), and only 5 layers were ever saved on the camera.
+     */
+    private static final int[] SERIES = { 1, 3, 5, 10 };
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
     /**
@@ -110,6 +118,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int finishMode;
     /** The finish screen's picture is being blended again after a mode change. */
     private boolean finishUpdating;
+    /** Layers per shutter press (the "Series" setting), and how many of the running series are still to take. */
+    private int series = 1, seriesLeft;
     /** How much of the Film stack so far is pure white (from the ghost), 0 for other stacks. */
     private int burntPercent;
     /** The saved stack Trash was pressed on once; a second press on it deletes it. */
@@ -185,6 +195,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (stack.jobCount() == 0)
             Stacker.cleanUp();
         filmLayers = ghostPrefs.getInt(PREF_FILM_LAYERS, 2);
+        series = ghostPrefs.getInt(PREF_SERIES, 1);
         stacker = new Stacker(stack, this);
         stacker.sync();  // starts both threads on the loaded stack
 
@@ -280,6 +291,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         keepAwake(false);  // the save stops with the app; the camera's auto power-off comes back
         handler.removeCallbacksAndMessages(null);
         menuConfirm = false;  // its timeout was just removed
+        seriesLeft = 0;
         if (camera != null) {
             camera.release();
             camera = null;
@@ -305,6 +317,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         } else if (clean && event.getRepeatCount() == 0 && endsCleanView(scanCode)) {
             setClean(false);  // and the key does what it always does
         }
+        if (seriesLeft > 0 && event.getRepeatCount() == 0 && endsCleanView(scanCode))
+            endSeries("Series stopped.");  // the same buttons; the key still does what it always does
         if (camera == null)
             return false;
         switch (scanCode) {
@@ -391,19 +405,48 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         return false;
     }
 
+    /** The shutter button: one layer, or the first of a series; during a series it stops the series. */
     private void shutterPressed() {
+        if (seriesLeft > 0)
+            endSeries("Series stopped.");
+        else if (shoot())
+            seriesLeft = series - 1;
+    }
+
+    private void endSeries(String text) {
+        seriesLeft = 0;
+        handler.removeCallbacks(seriesNext);
+        showMessage(text);
+        updateInfo();
+    }
+
+    /** The next layer of a series, once the camera is done with the one before (onShotDone). */
+    private final Runnable seriesNext = new Runnable() {
+        public void run() {
+            if (seriesLeft <= 0 || camera == null)
+                return;
+            if (shoot())
+                seriesLeft--;
+            else
+                seriesLeft = 0;  // shoot() said why
+            updateInfo();
+        }
+    };
+
+    /** Takes one picture, if nothing speaks against it. @return true if the shutter fired */
+    private boolean shoot() {
         if (stack.size() == 0 && awaitingFile.isEmpty()) {
             long free = freeCardBytes();
             if (free >= 0 && free < MIN_FREE_BYTES) {
                 showMessage("Card nearly full (" + free / (1024 * 1024) + " MB free).");
-                return;
+                return false;
             }
         }
         String blocker = camera.shootBlocker();
         if (blocker != null) {
             if (!"busy".equals(blocker))
                 showMessage(blocker);
-            return;
+            return false;
         }
         shots++;
         awaitingFile.add(shots);
@@ -411,6 +454,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         blackout.setVisibility(View.VISIBLE);
         updateInfo();
         camera.takePicture();
+        return true;
     }
 
     private static long freeCardBytes() {
@@ -427,7 +471,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
 
     private void renderSettings() {
         settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off",
-                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")", "Pick", "Open" },
+                filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")",
+                series <= 1 ? "Off" : series + " shots", "Pick", "Open" },
                 SETTING_HINTS, settingsRow, SHOOTING_KEYS);
     }
 
@@ -454,6 +499,14 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                     ghostPrefs.edit().putInt(PREF_FILM_LAYERS, filmLayers).commit();
                     Logger.i("film layers " + (filmLayers == 0 ? "off" : String.valueOf(filmLayers)));
                     applyFilmExposure();
+                } else if (settingsRow == ROW_SERIES) {
+                    int i = 0;
+                    while (i < SERIES.length - 1 && SERIES[i] != series)
+                        i++;
+                    int n = SERIES.length;
+                    series = SERIES[(i + (scanCode == ScalarInput.ISV_KEY_RIGHT ? 1 : n - 1)) % n];
+                    ghostPrefs.edit().putInt(PREF_SERIES, series).commit();
+                    Logger.i("series " + series);
                 } else if (settingsRow == ROW_FIRST) {
                     openPicker();
                     return true;
@@ -1070,21 +1123,25 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             settings.setVisibility(View.GONE);
             return;
         }
+        if (seriesLeft > 0) {
+            endSeries("Series stopped.");  // MENU first stops the series; a second MENU leaves
+            return;
+        }
         if (clean) {
             setClean(false);  // MENU first brings the screen back; a second MENU leaves
             return;
         }
         if (stack.jobCount() > 0 && !menuConfirm) {
-            // leaving stops the save; it starts again from the beginning next time (0.5.0: users left mid-save)
+            // leaving stops the save; it goes on next time (0.8.0; before, it started again from the beginning)
             menuConfirm = true;
-            showMessage("Saving " + Math.max(0, savePercent) + "%. Leaving restarts it next time. MENU again to "
+            showMessage("Saving " + Math.max(0, savePercent) + "%. It pauses while the app is closed. MENU again to "
                     + "leave.");
             handler.removeCallbacks(endMenuConfirm);
             handler.postDelayed(endMenuConfirm, CONFIRM_MS);
             return;
         }
         if (stack.jobCount() > 0)
-            Logger.i("MENU while saving: the save starts again at the next start");
+            Logger.i("MENU while saving: the save goes on at the next start");
         if (awaitingFile.isEmpty() || leaving) {
             super.onMenuKeyUp();
             return;
@@ -1231,6 +1288,12 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             int lost = awaitingFile.pollLast();
             Logger.w("shot " + lost + ": the camera reported no picture");
         }
+        if (seriesLeft > 0) {
+            if (ok)
+                handler.postDelayed(seriesNext, 400);  // after the blackout below: live view shows between the shots
+            else
+                endSeries("Series stopped: the camera took no picture.");
+        }
         // A short dark gap after the shot, like a mirror blackout, then live view again.
         handler.postDelayed(new Runnable() {
             public void run() { blackout.setVisibility(View.GONE); }
@@ -1278,6 +1341,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         int layers = stack == null ? 0 : stack.size() + awaitingFile.size();
         StringBuilder s = new StringBuilder();
         s.append(layers == 1 ? "1 layer" : layers + " layers");
+        if (seriesLeft > 0)
+            s.append("  ·  ").append(seriesLeft).append(" to go");
         s.append("  ·  ").append(Blend.NAMES[blendMode]);
         if (blendMode == Blend.FILM && filmLayers > 0)
             s.append(" ").append(Blend.filmHint(filmLayers - 1))

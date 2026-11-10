@@ -11,6 +11,8 @@ import java.io.OutputStream;
  * which made a 24 MP save take minutes, 0.5.0), the standard tables of the JPEG specification (Annex K) scaled for the
  * quality as libjpeg does, AAN floating-point forward DCT. Each pixel is converted to YCbCr once, as its row arrives.
  * On the way it collects a 1/8 preview (thumb()) from the blocks' means, which the DCT gives for free.
+ * Every row of MCUs ends with a restart marker (the stream is byte-aligned there and the DC predictions start again),
+ * so a file can be continued from any such row by a new writer: checkpoint() and resume().
  * No android.* imports: tested by tools/test.sh against the JDK's JPEG decoder.
  */
 public final class JpegWriter {
@@ -109,6 +111,8 @@ public final class JpegWriter {
     private float blockMean;
     private final float[] mcuY = new float[4];
     private long colourNs;
+    /** The row this writer was resumed at (its thumb() lacks the rows before), 0 for a writer that began the file. */
+    private final int resumedAt;
 
     /** Writes the headers; then give all rows top to bottom with write(), then finish(). */
     public JpegWriter(OutputStream out, int width, int height, int quality) throws IOException {
@@ -117,6 +121,22 @@ public final class JpegWriter {
 
     /** @param app1 an EXIF APP1 segment (Exif.app1) written instead of the JFIF header, or null */
     public JpegWriter(OutputStream out, int width, int height, int quality, byte[] app1) throws IOException {
+        this(out, width, height, quality, app1, 0);
+    }
+
+    /**
+     * Continues a file another writer of the same size and quality began: out appends to that file, cut off where
+     * that writer's checkpoint() was taken, at row rowsDone. Give the rows from there on, then finish().
+     */
+    public static JpegWriter resume(OutputStream out, int width, int height, int quality, int rowsDone)
+            throws IOException {
+        if (rowsDone <= 0 || rowsDone % 16 != 0 || rowsDone >= height)
+            throw new IllegalArgumentException("cannot resume at row " + rowsDone + " of " + height);
+        return new JpegWriter(out, width, height, quality, null, rowsDone);
+    }
+
+    private JpegWriter(OutputStream out, int width, int height, int quality, byte[] app1, int resumeAt)
+            throws IOException {
         if (width <= 0 || height <= 0 || width > 65535 || height > 65535)
             throw new IllegalArgumentException("size " + width + "x" + height);
         this.out = out;
@@ -142,7 +162,26 @@ public final class JpegWriter {
                 lumaDiv[i] = (float) (1.0 / (lumaQ[i] * s));
                 chromaDiv[i] = (float) (1.0 / (chromaQ[i] * s));
             }
-        writeHeaders();
+        resumedAt = rowsDone = resumeAt;
+        if (resumeAt == 0)
+            writeHeaders();
+    }
+
+    /**
+     * Hands everything encoded so far to the stream; what the file holds once the caller has flushed it can be
+     * continued by resume(). Only between rows of MCUs: after a multiple of 16 rows.
+     * @return the rows encoded so far
+     */
+    public int checkpoint() throws IOException {
+        if (bandRows != 0)
+            throw new IllegalStateException("checkpoint inside a band (" + bandRows + " rows)");
+        flushBytes();
+        return rowsDone;
+    }
+
+    /** False for a resumed writer: thumb() only has the rows it encoded itself. */
+    public boolean thumbComplete() {
+        return resumedAt == 0;
     }
 
     /** Adds rows (0xAARRGGBB, width each, alpha ignored) below those already given. */
@@ -239,6 +278,14 @@ public final class JpegWriter {
         }
         rowsDone += 16;
         bandRows = 0;
+        if (rowsDone < height) {  // restart marker RSTn, n counting the rows of MCUs modulo 8
+            if (bitCnt > 0)
+                putBits(0x7F, 7);  // pad the last byte with 1 bits
+            bitBuf = bitCnt = 0;
+            putByte(0xFF);
+            putByte(0xD0 + ((rowsDone / 16 - 1) & 7));
+            prevY = prevCb = prevCr = 0;
+        }
     }
 
     /** The four preview pixels of one MCU: each Y block's mean with the MCU's colour (blocks past the edge: none). */
@@ -413,6 +460,8 @@ public final class JpegWriter {
         writeHuffman(0x10, AC_LUMA_BITS, AC_LUMA_VAL);
         writeHuffman(0x01, DC_CHROMA_BITS, DC_CHROMA_VAL);
         writeHuffman(0x11, AC_CHROMA_BITS, AC_CHROMA_VAL);
+        // DRI: a restart marker after every row of MCUs
+        out.write(new byte[] { (byte) 0xFF, (byte) 0xDD, 0, 4, (byte) (wPad / 16 >> 8), (byte) (wPad / 16) });
         // SOS: 3 components, Y tables 0/0, Cb and Cr tables 1/1, full spectral range
         out.write(new byte[] { (byte) 0xFF, (byte) 0xDA, 0, 12, 3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0 });
     }

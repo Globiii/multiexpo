@@ -22,13 +22,15 @@ full-resolution JPEG. Your single shots stay on the card untouched.
 - **Ghost**: the stack so far over live view, at 25/50/75 %, so the next layer lines up.
 - **Undo** layer by layer, try the stack in **another blend mode** before saving, **save** and keep shooting at once: the full-size JPEG (6000×4000, with the first shot's
   EXIF) is made in the background, the camera stays on until it is done.
+- **Series**: one press of the shutter takes 3, 5 or 10 layers in a row (Settings: Series); any button stops it.
 - **Start from a photo on the card**: Settings, First layer, picks an existing shot as the first layer.
 - **Burnt-out warning**: the info line says how much of a Film stack has added up to pure white.
 - **Saved stacks**: a grid of everything you saved, newest first, with saves in progress shown as placeholders.
   Trash deletes one (press twice); the single shots stay. C2 in the full-screen view opens a saved stack as the
   stack again (its shots must still be on the card), to blend it in another mode or add layers.
 - **Clean view**: only live view, nothing else on screen.
-- Stacks survive leaving the app, a crash or a battery pull.
+- Stacks survive leaving the app, a crash or a battery pull, and a save that was interrupted goes on where it
+  stopped.
 
 ## Buttons
 

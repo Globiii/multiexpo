@@ -38,6 +38,13 @@ public final class Stack {
         public final int id;
         public final Layer[] layers;
         int failures;
+        /**
+         * How far the save got, to go on from there after a stop (Stacker.checkpoint): the unfinished file, the rows
+         * in it, its length then, and the JPEG quality it is written with. rows 0: nothing to continue.
+         */
+        String tmp;
+        int rows, quality;
+        long bytes;
 
         SaveJob(int id, Layer[] layers, int failures) {
             this.id = id;
@@ -137,8 +144,18 @@ public final class Stack {
     /** @return the failures so far; the job stays queued (it is retried at the next start). */
     public synchronized int jobFailed(SaveJob job) throws IOException {
         job.failures++;
+        job.rows = 0;  // the next try starts the file again
         save();
         return job.failures;
+    }
+
+    /** The job's unfinished file holds these rows in its first bytes bytes, safely on the card. */
+    public synchronized void checkpoint(SaveJob job, String tmp, int rows, long bytes, int quality) throws IOException {
+        job.tmp = tmp;
+        job.rows = rows;
+        job.bytes = bytes;
+        job.quality = quality;
+        save();
     }
 
     // ---------------------------------------------------------------- helpers
@@ -204,7 +221,8 @@ public final class Stack {
             JSONArray js = new JSONArray();
             for (SaveJob j : jobs)
                 js.put(new JSONObject().put("id", j.id).put("layers", layersJson(j.layers))
-                        .put("failures", j.failures));
+                        .put("failures", j.failures).put("tmp", j.tmp).put("rows", j.rows).put("bytes", j.bytes)
+                        .put("quality", j.quality));
             o.put("saves", js);
             File tmp = new File(stateFile.getPath() + ".tmp");  // app storage: long names are fine here
             FileOutputStream out = new FileOutputStream(tmp);
@@ -248,7 +266,12 @@ public final class Stack {
             JSONArray js = o.optJSONArray("saves");
             for (int i = 0; js != null && i < js.length(); i++) {
                 JSONObject j = js.getJSONObject(i);
-                jobs.add(new SaveJob(j.getInt("id"), layersFrom(j.getJSONArray("layers")), j.optInt("failures")));
+                SaveJob job = new SaveJob(j.getInt("id"), layersFrom(j.getJSONArray("layers")), j.optInt("failures"));
+                job.tmp = j.optString("tmp", null);
+                job.rows = j.optInt("rows");
+                job.bytes = j.optLong("bytes");
+                job.quality = j.optInt("quality");
+                jobs.add(job);
             }
         } catch (org.json.JSONException e) {
             throw new IOException("stack from JSON: " + e);

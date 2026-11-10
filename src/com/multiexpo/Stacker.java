@@ -89,7 +89,7 @@ public final class Stacker {
         fullWorker = new Handler(fullThread.getLooper());
     }
 
-    /** onPause: stop after the current strip (the save starts again later); onResume: carry on. */
+    /** onPause: stop after the current strip (the save goes on from there later); onResume: carry on. */
     public void setPaused(boolean p) {
         paused = p;
         if (!p) {
@@ -260,9 +260,14 @@ public final class Stacker {
         }
         Logger.i("save " + job.id + ": " + n + " layers, heap " + heapMb() + ", native "
                 + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
-        deleteTmpFiles();  // one save at a time: any .TMP is left from one that was interrupted
+        // an unfinished file of this save, good up to its last checkpoint: go on from there
+        File partial = job.rows > 0 && job.quality == JPEG_QUALITY && job.tmp != null ? new File(job.tmp) : null;
+        if (partial != null && partial.length() < job.bytes)
+            partial = null;
+        deleteTmpFiles(partial);  // one save at a time: any other .TMP is left from one that was interrupted
         BitmapRegionDecoder[] decs = new BitmapRegionDecoder[n];
         File tmp = null;
+        boolean keepTmp = false;
         try {
             int w = 0, h = 0;
             long tOpen = 0;
@@ -284,9 +289,10 @@ public final class Stacker {
             Logger.d("save " + job.id + ": " + n + " decoders open in " + tOpen + " ms, native heap "
                     + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
 
+            int startRow = partial != null && job.rows % STRIP == 0 && job.rows < h ? job.rows : 0;
             byte[] exif = null;
             File first = CardImages.jpegFor(layers[0].file);
-            if (first != null) {
+            if (first != null && startRow == 0) {
                 RandomAccessFile f = new RandomAccessFile(first, "r");
                 try {
                     exif = Exif.app1(f);
@@ -298,15 +304,29 @@ public final class Stacker {
             File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
             File dir = new File(root, Stack.folderFor(layers));
             dir.mkdirs();
-            File file = freeName(root, dir);
-            // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
-            tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
-            FileOutputStream fos = new FileOutputStream(tmp);
+            File file;
+            if (startRow > 0) {
+                tmp = partial;
+                file = new File(tmp.getParentFile(), tmp.getName().replace(".TMP", ".JPG"));
+                RandomAccessFile cut = new RandomAccessFile(tmp, "rw");
+                try {
+                    cut.setLength(job.bytes);  // drop what was written after the checkpoint
+                } finally {
+                    cut.close();
+                }
+                Logger.i("save " + job.id + ": continuing " + tmp.getName() + " at row " + startRow + " of " + h);
+            } else {
+                file = freeName(root, dir);
+                // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
+                tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
+            }
+            FileOutputStream fos = new FileOutputStream(tmp, startRow > 0);
             long tDecode = 0, tBlend = 0, tOutput = 0, tEncode = 0;
             JpegWriter jpeg;
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                jpeg = new JpegWriter(out, w, h, JPEG_QUALITY, exif);
+                jpeg = startRow > 0 ? JpegWriter.resume(out, w, h, JPEG_QUALITY, startRow)
+                        : new JpegWriter(out, w, h, JPEG_QUALITY, exif);
                 byte[] out8 = Blend.output(Stack.shoulder(layers, n));
                 char[] comp = new char[w * STRIP * 3];
                 int[] px = new int[w * STRIP];
@@ -314,9 +334,17 @@ public final class Stacker {
                 o.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 Rect r = new Rect();
                 int lastPercent = -1;
-                for (int y = 0; y < h; y += STRIP) {
-                    if (stopped())
-                        throw new IOException("app left while saving");  // the job stays queued
+                for (int y = startRow; y < h; y += STRIP) {
+                    if (stopped()) {
+                        keepTmp = true;  // the job stays queued and goes on from its last checkpoint
+                        if (y > startRow)
+                            try {
+                                checkpoint(job, jpeg, out, fos, tmp);
+                            } catch (IOException e) {
+                                Logger.w("save " + job.id + ": no checkpoint on leaving", e);
+                            }
+                        throw new IOException("app left while saving");
+                    }
                     int rows = Math.min(STRIP, h - y);
                     r.set(0, y, w, y + rows);
                     for (int i = 0; i < n; i++) {
@@ -341,6 +369,8 @@ public final class Stacker {
                             Logger.d("save " + job.id + ": " + percent + "% after "
                                     + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend "
                                     + tBlend + ", to sRGB " + tOutput + ", encode " + tEncode + ")");
+                        if (percent / 10 != lastPercent / 10 && y + rows < h)
+                            checkpoint(job, jpeg, out, fos, tmp);  // a power cut costs at most a tenth
                         lastPercent = percent;
                         progress(percent);
                     }
@@ -375,6 +405,7 @@ public final class Stacker {
             progress(-1);
             return true;
         } catch (IOException e) {
+            keepTmp = true;  // good up to its last checkpoint, unless the save itself is at fault (below)
             if (stopped())
                 return false;
             if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
@@ -385,6 +416,7 @@ public final class Stacker {
                 error("Card full while saving. The stack is saved once there is room.");
                 return false;  // nor is this
             }
+            keepTmp = false;
             return saveFailed(job, e);
         } catch (OutOfMemoryError e) {
             Logger.e("save " + job.id + ": out of memory, heap " + heapMb() + ", native "
@@ -394,9 +426,18 @@ public final class Stacker {
             for (BitmapRegionDecoder d : decs)
                 if (d != null)
                     d.recycle();
-            if (tmp != null)
+            if (tmp != null && !keepTmp)
                 tmp.delete();
         }
+    }
+
+    /** Makes the rows written so far safe on the card and records them: after a stop the save goes on from here. */
+    private void checkpoint(Stack.SaveJob job, JpegWriter jpeg, OutputStream out, FileOutputStream fos, File tmp)
+            throws IOException {
+        int rows = jpeg.checkpoint();
+        out.flush();
+        fos.getFD().sync();
+        stack.checkpoint(job, tmp.getPath(), rows, tmp.length(), JPEG_QUALITY);
     }
 
     /**
@@ -426,9 +467,22 @@ public final class Stacker {
         try {
             FileOutputStream fos = new FileOutputStream(new File(file.getParentFile(), base + ".THM"));
             try {
+                int tw = saved.thumbWidth(), th = saved.thumbHeight();
+                int[] thumb = saved.thumb();
+                if (!saved.thumbComplete()) {  // the save was continued: its first rows are in no writer's preview
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inSampleSize = 8;
+                    o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                    Bitmap b = BitmapFactory.decodeFile(file.getPath(), o);
+                    tw = b.getWidth();
+                    th = b.getHeight();
+                    thumb = new int[tw * th];
+                    b.getPixels(thumb, 0, tw, 0, 0, tw, th);
+                    b.recycle();
+                }
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                JpegWriter jw = new JpegWriter(out, saved.thumbWidth(), saved.thumbHeight(), 85);
-                jw.write(saved.thumb(), 0, saved.thumbHeight());
+                JpegWriter jw = new JpegWriter(out, tw, th, 85);
+                jw.write(thumb, 0, th);
                 jw.finish();
                 out.flush();
             } finally {
@@ -467,7 +521,7 @@ public final class Stacker {
 
     /** At start, with no save waiting: half-written saves go, and the working files "per layer" left (up to 0.7.8). */
     static void cleanUp() {
-        deleteTmpFiles();
+        deleteTmpFiles(null);
         File work = new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK");
         File[] files = work.listFiles();
         for (int i = 0; files != null && i < files.length; i++)
@@ -476,13 +530,14 @@ public final class Stacker {
         work.delete();  // only if it is empty now
     }
 
-    static void deleteTmpFiles() {
+    /** @param keep a save's unfinished file that is to be continued, or null */
+    static void deleteTmpFiles(File keep) {
         File root = new File(Environment.getExternalStorageDirectory(), "MULTIEXP");
         File[] dirs = root.listFiles();
         for (int i = 0; dirs != null && i < dirs.length; i++) {
             File[] files = dirs[i].isDirectory() ? dirs[i].listFiles() : null;
             for (int k = 0; files != null && k < files.length; k++)
-                if (files[k].getName().endsWith(".TMP")) {
+                if (files[k].getName().endsWith(".TMP") && !files[k].equals(keep)) {
                     Logger.i("deleting " + files[k] + " (an interrupted save)");
                     files[k].delete();
                 }

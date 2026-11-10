@@ -115,6 +115,29 @@ public class JpegWriterTest {
                     worst = Math.max(worst, Math.abs(((a >> s) & 0xFF) - ((b >> s) & 0xFF)));
             }
         check(worst <= 1, "preview pixels are their blocks' colours (worst difference " + worst + ")");
+        // a save continued after a stop: the file up to a checkpoint plus a resumed writer's output is the same file
+        int rw = 100, rh = 77;
+        int[] all = new int[rw * rh];
+        for (int y = 0; y < rh; y++)
+            for (int x = 0; x < rw; x++)
+                all[y * rw + x] = pixel(x, y, rw, rh);
+        ByteArrayOutputStream whole = new ByteArrayOutputStream(), parts = new ByteArrayOutputStream();
+        JpegWriter w1 = new JpegWriter(whole, rw, rh, 92);
+        w1.write(all, 0, rh);
+        w1.finish();
+        JpegWriter w2 = new JpegWriter(parts, rw, rh, 92);
+        w2.write(all, 0, 48);
+        check(w2.checkpoint() == 48, "checkpoint reports its rows");
+        int cut = parts.size();
+        w2.write(all, 48 * rw, 16);  // written after the checkpoint, lost with the stop
+        w2.checkpoint();
+        ByteArrayOutputStream resumed = new ByteArrayOutputStream();
+        resumed.write(parts.toByteArray(), 0, cut);
+        JpegWriter w3 = JpegWriter.resume(resumed, rw, rh, 92, 48);
+        w3.write(all, 48 * rw, rh - 48);
+        w3.finish();
+        check(java.util.Arrays.equals(whole.toByteArray(), resumed.toByteArray()), "resumed file equals the whole one");
+        check(w1.thumbComplete() && !w3.thumbComplete(), "a resumed writer's preview is marked incomplete");
         try {
             JpegWriter jw = new JpegWriter(new ByteArrayOutputStream(), 16, 16, 90);
             jw.write(new int[16 * 8], 0, 8);

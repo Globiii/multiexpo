@@ -32,6 +32,18 @@
 - **Burnt-out warning**: for a Film stack the info line (and the finish screen) shows "burnt out n%" when 3 % or
   more of the ghost is pure white. With the film shoulder one white layer stays below white, so this only counts
   where the layers added up far past it.
+- **Series**: Settings, "Series" = 3, 5 or 10 shots. One shutter press takes that many layers, each as soon as the
+  camera is done with the one before (no focusing in between). The shutter, MENU or any button that shows something
+  stops it; the info line counts down. Not above 10: a save opens one decoder per layer (about 5 MB of native memory
+  each) and more than 5 layers were never saved on the camera.
+- **Long exposures are no longer cut off**: the shot timeout was a fixed 4 s, so an exposure longer than that was
+  cancelled; it is now 4 s plus twice the exposure (as in pmca-core, untested there too).
+- **Saves go on where they stopped.** The JPEG now has a restart marker after every row of MCUs, so the file can be
+  continued at any such row (`JpegWriter.checkpoint` / `resume`; the tests check that a continued file is byte for
+  byte the same). The save records how far it is every 10 % and when the app is left (`Stack.checkpoint`: file,
+  rows, length, quality); the next start cuts the `.TMP` back to that length and goes on. Anything that does not
+  fit (file shorter, other quality, a counted failure) starts the file again as before. A continued save makes
+  its `.THM` by decoding the finished JPEG at 1/8 (a few seconds). MENU while saving now says the save pauses.
 - **A failed save is retried when the app is opened again**, as its message says. Before, the next shot retried at
   once, so one passing problem could use up both tries within seconds.
 
