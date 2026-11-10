@@ -1,5 +1,24 @@
 # MultiExpo changelog
 
+## 0.9.0 – new design (not yet camera-tested, never seen on a screen)
+- The redesign concept (`design/redesign-concept.html`) built into all screens. Drawn blind: there is no way to
+  render the camera's views on the PC, so positions were worked out by arithmetic for both displays (853 and 640
+  wide). Expect things to nudge after the first look.
+- `Theme`: near-black ground, cards one step lighter, light text, one mint accent, orange for warnings, a soft red
+  for Discard/Delete. Every colour is on the frame buffer's 16 levels (multiples of 17) and solid: no translucency,
+  shadows or gradients. The film look (amber, cream, monospace, sprocket holes) is gone. The concept's fonts (Inter,
+  Space Grotesk) are **not** shipped: the system sans is used.
+- **Shooting**: pills top left (layers, blend mode, series countdown, burnt-out warning), the save as a card with a
+  progress bar top right, one rounded bar at the bottom with labelled shutter, aperture, ISO and ghost. Pills that
+  do not fit beside the save card are left out, the later ones first.
+- **Blend mode**: the four modes as a segmented control, Layer 1 + Layer 2 = Result in one row (the result picture
+  is now as small as the layers: 176x118 device pixels, it was 404x250), two text cards.
+- **Finish**: the picture on the left, a panel on the right with the blend mode card (up/down), the warning, and
+  Save / Keep shooting / Discard as buttons, the chosen one filled. The picture is smaller than before.
+- **Settings**: a card per setting on the left; on the right the explanation and a compact button list.
+- **Saved stacks / first-layer picker**: same grid, new colours, rounded placeholders, a thin accent ring.
+- **Full-screen view**: title card and counter on top, one bar with the buttons at the bottom.
+
 ## 0.8.0 – faster and leaner (not yet camera-tested)
 - From a code review; nothing here has run on the camera yet. PC tests pass and the APK builds.
 - **"Per layer" full-res mode removed** (Settings: Full-res). It only paid off from about 8 layers and cost 144 MB
