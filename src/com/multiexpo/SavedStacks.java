@@ -195,6 +195,15 @@ final class SavedStacks {
         return b;
     }
 
+    /** Deletes a saved stack with its preview and record; the shots it was made from stay. */
+    static boolean delete(File jpg) {
+        if (!jpg.delete())
+            return false;
+        sibling(jpg, ".THM").delete();
+        sibling(jpg, ".JSN").delete();
+        return true;
+    }
+
     private static String readText(File f) throws java.io.IOException {
         FileInputStream in = new FileInputStream(f);
         byte[] b = new byte[(int) f.length()];

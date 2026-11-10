@@ -15,6 +15,14 @@
 - **Average** blends in 32-bit arithmetic (was three 64-bit multiplications per pixel).
 - **Card full no longer loses a stack**: a save is not started with less than 40 MB free, and running out of room
   mid-save is not counted as a failure (like a card that is not mounted).
+- **Undo any number of layers** (was one step). The ghost keeps one composite back; further back it rebuilds from
+  the previews (the id-prefix rule already did that), about a second per remaining layer.
+- **Delete a saved stack**: Trash in the grid or the full-screen view asks, Trash again on the same stack deletes its
+  `.JPG`, `.THM` and `.JSN`. The single shots stay. Legend bands grow to two lines where the legend wraps.
+- **Blend mode on the finish screen**: Up/Down blend the same shots in another mode (all layers alike; a stack shot
+  in mixed modes also has "as shot"), and the picture updates when the ghost thread has blended the previews again.
+  The stack keeps the mode chosen last. Film exposure was set when the shots were taken, so shots taken for
+  Lighten may come out bright in Film. `Stack.setModes` gives changed layers new ids; the first keeps its id.
 - **A failed save is retried when the app is opened again**, as its message says. Before, the next shot retried at
   once, so one passing problem could use up both tries within seconds.
 

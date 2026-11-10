@@ -86,9 +86,9 @@ public class PictureScreen extends FrameLayout {
             c.drawText(info, 16, 46, infoP);
             float bottom = h - 8;
             if (legend.length > 0) {
-                c.drawRect(0, h - Theme.LEGEND_LINE - 12, w, h, band);
+                bottom = h - Theme.legend(null, 16, w - 16, 0, legend) * Theme.LEGEND_LINE - 12;  // may wrap
+                c.drawRect(0, bottom, w, h, band);
                 Theme.legendAtBottom(c, 16, w - 16, h - 8, legend);
-                bottom = h - Theme.LEGEND_LINE - 12;
             }
             if (options != null && options.length > 0) {
                 float cell = (w - 32f) / options.length, top = bottom - 52;

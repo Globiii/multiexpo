@@ -173,12 +173,12 @@ public class GridScreen extends FilmView {
             c.drawText(entries == null ? "Loading..." : "", 16, 46, infoP);
         }
 
-        int legendTop = h - Theme.LEGEND_LINE - 12;
+        String[] legend = n > 0 ? new String[] { "LR|Browse", "UD|Row", "OK|Open", "TRASH|Delete", "C1|Close",
+                "MENU|Back" } : new String[] { "MENU|Back" };
+        // the band grows with the legend: six items need two lines in the finder
+        int legendTop = h - Theme.legend(null, 16, w - 16, 0, legend) * Theme.LEGEND_LINE - 12;
         c.drawRect(0, legendTop, w, h, band);
-        if (n > 0)
-            Theme.legendAtBottom(c, 16, w - 16, h - 8, "LR|Browse", "UD|Row", "OK|Open", "C1|Close", "MENU|Back");
-        else
-            Theme.legendAtBottom(c, 16, w - 16, h - 8, "MENU|Back");
+        Theme.legendAtBottom(c, 16, w - 16, h - 8, legend);
         if (entries != null && n == 0) {
             String t = "No saved stacks on the card yet.";
             c.drawText(t, (w - emptyP.measureText(t)) / 2, h / 2f, emptyP);

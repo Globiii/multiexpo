@@ -31,7 +31,7 @@ import java.util.HashSet;
  * Fn turns it on and off. The frame buffer stays at the system's 16 bits: switching it to 32-bit on this screen (0.3.0)
  * left live view blank and rebooted the camera on exit, as in AnalogSim 0.2.4. Never call setColorDepth here.
  * Milestone 4: every shot is a layer of the stack (Stack), blended in linear light by Stacker; the ghost shows the
- * stack so far. Left/right choose the blend mode of the next layer, Trash undoes the last layer (one step). The stack
+ * stack so far. Left/right choose the blend mode of the next layer, Trash undoes the last layer (again for the one before). The stack
  * survives MENU, crashes and power-off.
  * Milestone 5: a stack is saved as a full-resolution JPEG in the background (shooting goes on at once); Fn opens the
  * settings (SettingsView).
@@ -94,8 +94,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private Stacker stacker;
     /** Blend mode for the next layer; the default is the last one used. */
     private int blendMode;
-    /** Undo is one step: after an undo, the next one needs a new layer first. */
-    private boolean justUndone;
     /** What is in front: live view (SHOOTING), the picture screen as FINISH or VIEWER, the mode chooser, the grid. */
     private int screen = SHOOTING;
     private PictureScreen picture;
@@ -103,6 +101,13 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private int finishChoice;
     /** The finish screen asks before Discard. */
     private boolean confirmDiscard;
+    /** The layers' modes when the finish screen opened, and the one tried now for all of them (-1: as shot). */
+    private int[] finishOriginal;
+    private int finishMode;
+    /** The finish screen's picture is being blended again after a mode change. */
+    private boolean finishUpdating;
+    /** The saved stack Trash was pressed on once; a second press on it deletes it. */
+    private File deleteAsked;
     /** C2: only live view, no info line, legend or ghost; C2 again, MENU or any other button brings them back. */
     private boolean clean;
     /** Planned layers for Film's automatic exposure (2..4), 0 for off. */
@@ -268,6 +273,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         stacker.setPaused(true);  // no saving while the camera may go to USB, playback or power-off
         keepAwake(false);  // the save stops with the app; the camera's auto power-off comes back
         handler.removeCallbacksAndMessages(null);
+        menuConfirm = false;  // its timeout was just removed
         if (camera != null) {
             camera.release();
             camera = null;
@@ -506,7 +512,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         try {
             Stack.Layer l = stack.add(path, blendMode);
-            justUndone = false;
             Logger.i("layer " + stack.size() + " = " + path + " " + Blend.NAMES[l.mode] + " (id " + l.id + ")");
         } catch (IOException e) {
             Logger.e("saving the stack failed", e);
@@ -528,7 +533,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             showMessage("Could not save the stack: " + e.getMessage());
         }
         stackSize = null;
-        justUndone = false;
         stacker.sync();  // the ghost empties
         updateInfo();
     }
@@ -538,13 +542,9 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             showMessage("Nothing to undo.");
             return;
         }
-        if (justUndone) {
-            showMessage("Undo is one step. Take a new layer first.");
-            return;
-        }
         try {
+            // any number of steps: the ghost keeps one composite back, further back it rebuilds from the previews
             Stack.Layer l = stack.removeLast();
-            justUndone = true;
             Logger.i("undo: layer " + (stack.size() + 1) + " (" + l.file + ") removed");
             showMessage("Layer " + (stack.size() + 1) + " undone.");
         } catch (IOException e) {
@@ -567,13 +567,17 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             showMessage("Could not save the stack: " + e.getMessage());
         }
         stackSize = null;
-        justUndone = false;
         stacker.sync();  // the ghost empties, the save starts
         updateInfo();
     }
 
     public void onGhost(Bitmap b, int layers) {
         ghost.setBitmap(b);
+        if (screen == FINISH) {  // the mode was changed there: show the new blend
+            finishUpdating = false;
+            picture.setPicture(ghost.copyBitmap());
+            renderFinish();
+        }
         updateInfo();
     }
 
@@ -592,21 +596,91 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         picture.setPicture(ghost.copyBitmap());
         finishChoice = 0;
         confirmDiscard = false;
+        Stack.Layer[] ls = stack.snapshot();
+        finishOriginal = new int[ls.length];
+        for (int i = 0; i < ls.length; i++)
+            finishOriginal[i] = ls[i].mode;
+        finishMode = mixed(finishOriginal) ? -1 : finishOriginal[0];
+        finishUpdating = false;
         renderFinish();
         show(FINISH);
     }
 
     private void renderFinish() {
         int n = stack.size();
-        String info = n + (n == 1 ? " layer" : " layers") + "  ·  " + modesOf(stack.snapshot());
+        String info = n + (n == 1 ? " layer" : " layers") + "  ·  " + modesOf(stack.snapshot())
+                + (finishUpdating ? "  ·  blending..." : "");
         if (confirmDiscard)
             picture.setCaptions("Discard this stack?", info + "  ·  the single shots stay on the card",
                     new String[] { "Delete " + n + (n == 1 ? " layer" : " layers"), "Cancel" }, finishChoice,
                     "LR|Choose", "OK|Confirm", "MENU|Back");
         else
             picture.setCaptions("Finish stack", info, FINISH_OPTIONS, finishChoice,
-                    "LR|Choose", "OK|Confirm", "SHUTTER|Keep shooting", "MENU|Back");
+                    "LR|Choose", "UD|Blend mode", "OK|Confirm", "SHUTTER|Keep shooting", "MENU|Back");
     }
+
+    private static boolean mixed(int[] modes) {
+        for (int m : modes)
+            if (m != modes[0])
+                return true;
+        return false;
+    }
+
+    /**
+     * Up/down on the finish screen: the same shots in another blend mode, all layers alike (and, for a stack shot in
+     * mixed modes, as shot again). The ghost thread blends the previews again; onGhost shows the result. The stack
+     * keeps the mode chosen last, whether it is saved or shot on. The mode for the next shot is not changed.
+     */
+    private void stepFinishMode(int dir) {
+        if (finishOriginal.length < 2) {
+            showMessage("One layer: nothing to blend yet.");
+            return;
+        }
+        int lo = mixed(finishOriginal) ? -1 : 0, n = Blend.NAMES.length - lo;
+        finishMode = lo + ((finishMode - lo + dir) % n + n) % n;
+        int[] modes = finishOriginal.clone();
+        if (finishMode >= 0)
+            java.util.Arrays.fill(modes, finishMode);
+        try {
+            finishUpdating = stack.setModes(modes);  // false: only the first layer's, which blends nothing
+            Logger.i("finish: blend mode " + (finishMode < 0 ? "as shot" : Blend.NAMES[finishMode]));
+        } catch (IOException e) {
+            Logger.e("saving the stack failed", e);
+            showMessage("Could not save the stack: " + e.getMessage());
+        }
+        stacker.sync();
+        renderFinish();
+    }
+
+    /** Trash in the grid or the viewer: the first press asks, the second on the same stack deletes it. */
+    private void deleteSaved(int index) {
+        java.util.List<SavedStacks.Entry> list = grid.entries();
+        if (list == null || index >= list.size())
+            return;
+        SavedStacks.Entry e = list.get(index);
+        if (!e.saved()) {
+            showMessage("Still being saved.");
+            return;
+        }
+        handler.removeCallbacks(endDeleteAsk);
+        if (!e.jpg.equals(deleteAsked)) {
+            deleteAsked = e.jpg;
+            showMessage("Delete " + e.name() + "? Trash again. The single shots stay on the card.");
+            handler.postDelayed(endDeleteAsk, CONFIRM_MS);
+            return;
+        }
+        deleteAsked = null;
+        boolean ok = SavedStacks.delete(e.jpg);
+        Logger.i("saved stack " + e.jpg + (ok ? " deleted" : " could not be deleted"));
+        showMessage(e.name() + (ok ? " deleted." : " could not be deleted."));
+        if (screen == VIEWER)
+            backToGrid();
+        reloadGrid(index);
+    }
+
+    private final Runnable endDeleteAsk = new Runnable() {
+        public void run() { deleteAsked = null; }
+    };
 
     private static String modesOf(Stack.Layer[] layers) {
         if (layers.length == 0)
@@ -686,7 +760,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         final String title = e.name() + "   " + (viewerIndex + 1) + " / " + list.size();
         final String info = "MULTIEXP/" + e.jpg.getParentFile().getName() + "  ·  " + e.describe();
         picture.setPicture(null);
-        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "C1|Close", "MENU|Grid");
+        picture.setCaptions(title, "Loading...", null, 0, "LR|Browse", "OK|Grid", "TRASH|Delete", "C1|Close", "MENU|Grid");
         viewerWorker.removeCallbacksAndMessages(null);
         viewerWorker.post(new Runnable() {
             public void run() {
@@ -700,7 +774,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                         }
                         picture.setPicture(b);
                         picture.setCaptions(title, b == null ? "Could not be read." : info, null, 0,
-                                "LR|Browse", "OK|Grid", "C1|Close", "MENU|Grid");
+                                "LR|Browse", "OK|Grid", "TRASH|Delete", "C1|Close", "MENU|Grid");
                     }
                 });
             }
@@ -715,6 +789,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     private void closeScreen() {
+        deleteAsked = null;
         if (screen == SHOOTING)
             return;
         if (screen == MODES) {
@@ -770,6 +845,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 grid.move(0, scanCode == ScalarInput.ISV_KEY_DOWN ? 1 : -1);
             } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
                 openFullView();
+            } else if (scanCode == ScalarInput.ISV_KEY_DELETE) {
+                deleteSaved(grid.selected());
             } else if (scanCode == ScalarInput.ISV_KEY_FN || scanCode == ScalarInput.ISV_KEY_CUSTOM1) {
                 closeScreen();
             } else if (scanCode == ScalarInput.ISV_KEY_S1_1 || scanCode == ScalarInput.ISV_KEY_S1_2
@@ -793,6 +870,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
                 }
             } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
                 backToGrid();
+            } else if (scanCode == ScalarInput.ISV_KEY_DELETE) {
+                deleteSaved(viewerIndex);
             } else if (scanCode == ScalarInput.ISV_KEY_FN || scanCode == ScalarInput.ISV_KEY_CUSTOM1) {
                 closeScreen();
             }
@@ -803,6 +882,8 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         if (dir != 0) {
             finishChoice = Math.max(0, Math.min(count - 1, finishChoice + dir));
             renderFinish();
+        } else if (!confirmDiscard && (scanCode == ScalarInput.ISV_KEY_UP || scanCode == ScalarInput.ISV_KEY_DOWN)) {
+            stepFinishMode(scanCode == ScalarInput.ISV_KEY_DOWN ? +1 : -1);
         } else if (scanCode == ScalarInput.ISV_KEY_ENTER) {
             finishConfirmed();
         } else if (scanCode == ScalarInput.ISV_KEY_S2) {
@@ -857,6 +938,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     public void onError(String text) {
         if (screen == GRID)
             reloadGrid(grid.selected());  // a save given up leaves the queue
+        if (finishUpdating) {
+            finishUpdating = false;
+            renderFinish();
+        }
         showMessage(text);
         updateInfo();
     }

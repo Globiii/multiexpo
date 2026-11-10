@@ -89,6 +89,24 @@ public final class Stack {
         return job;
     }
 
+    /**
+     * Other blend modes for the layers (the finish screen's choice), one per layer. A layer whose mode changes gets a
+     * new id, so the ghost blends it again; the first keeps its id, because it is copied in whatever its mode.
+     * @return true if the blend changed (a layer after the first has another mode)
+     */
+    public synchronized boolean setModes(int[] modes) throws IOException {
+        boolean blendChanged = false;
+        for (int i = 0; i < layers.size(); i++) {
+            Layer l = layers.get(i);
+            if (l.mode == modes[i])
+                continue;
+            layers.set(i, new Layer(i == 0 ? l.id : nextId++, l.file, modes[i]));
+            blendChanged |= i > 0;
+        }
+        save();
+        return blendChanged;
+    }
+
     /** Delete the stack: no layers. */
     public synchronized void discard() throws IOException {
         layers.clear();

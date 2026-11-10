@@ -20,9 +20,10 @@ full-resolution JPEG. Your single shots stay on the card untouched.
   - **Lighten**: keeps the brighter picture where they differ. Lights on dark: fireworks, car trails, stars.
   - **Darken**: keeps the darker picture. Dark shapes on a bright sky: silhouettes.
 - **Ghost**: the stack so far over live view, at 25/50/75 %, so the next layer lines up.
-- **Undo** the last layer, **save** and keep shooting at once: the full-size JPEG (6000×4000, with the first shot's
+- **Undo** layer by layer, try the stack in **another blend mode** before saving, **save** and keep shooting at once: the full-size JPEG (6000×4000, with the first shot's
   EXIF) is made in the background, the camera stays on until it is done.
 - **Saved stacks**: a grid of everything you saved, newest first, with saves in progress shown as placeholders.
+  Trash deletes one (press twice); the single shots stay.
 - **Clean view**: only live view, nothing else on screen.
 - Stacks survive leaving the app, a crash or a battery pull.
 
@@ -33,8 +34,8 @@ full-resolution JPEG. Your single shots stay on the card untouched.
 | Shutter | take the next layer |
 | Left / Right | blend mode for the next layer (with example pictures) |
 | Up / Down | ghost opacity |
-| Centre (OK) | finish: save, keep shooting or discard |
-| Trash | undo the last layer |
+| Centre (OK) | finish: save, keep shooting or discard; there Up / Down try another blend mode |
+| Trash | undo the last layer (again for the one before) |
 | C1 | saved stacks |
 | C2 | clean view (only live view) |
 | Fn | settings |
