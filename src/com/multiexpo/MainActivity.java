@@ -5,7 +5,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -52,17 +51,14 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     /** Ghost opacity steps, percent; up/down move between them. */
     private static final int[] OPACITY = { 25, 50, 75 };
     private static final String PREF_BLEND_MODE = "blendMode";
-    private static final String PREF_PER_LAYER = "perLayer";
     private static final String PREF_FILM_LAYERS = "filmLayers";
-    private static final String[] SETTING_LABELS = { "Ghost", "Full-res", "Film layers", "Saved stacks" };
+    private static final String[] SETTING_LABELS = { "Ghost", "Film layers", "Saved stacks" };
     private static final String[] SETTING_HINTS = {
             "The stack so far, see-through over live view. Up/down on the shooting screen set how strong.",
-            "At save: the full-size picture is made when you save. Per layer: after every shot instead "
-                    + "(about a minute each, up to 450 MB on the card).",
             "Film darkens each layer so this many layers add up to one normal exposure. In M with a fixed "
                     + "ISO, set it yourself.",
             "Your saved stacks as a grid, newest first. Centre opens it here, C1 while shooting." };
-    private static final int ROW_GHOST = 0, ROW_FULL_RES = 1, ROW_FILM = 2, ROW_SAVED = 3;
+    private static final int ROW_GHOST = 0, ROW_FILM = 1, ROW_SAVED = 2;
     /** "Film layers" choices: the planned stack size whose exposure Film sets; 0 = off. */
     private static final int[] FILM_LAYERS = { 2, 3, 4, 0 };
     /**
@@ -80,7 +76,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private static final int APO_RENEW_MS = 60000;
     /** MENU waits at most this long for the files of shots just taken (AnalogSim's "Rewinding"). */
     private static final int LEAVE_WAIT_MS = 4000;
-    /** Free card space needed to start a stack: three 10.5 MB working files and the JPEG, with margin. */
+    /** Free card space needed to start a stack: its shots and the saved JPEG (10-15 MB each), with margin. */
     private static final long MIN_FREE_BYTES = 100L * 1024 * 1024;
 
     private final Handler handler = new Handler();
@@ -89,7 +85,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     private GhostView ghost;
     private SettingsView settings;
     private int settingsRow;
-    private boolean perLayer;
     /** The running save's progress, -1 if none. */
     private int savePercent = -1;
     private SharedPreferences ghostPrefs;
@@ -168,8 +163,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         applyGhost();
         blendMode = Math.max(0, Math.min(Blend.NAMES.length - 1, ghostPrefs.getInt(PREF_BLEND_MODE, Blend.FILM)));
 
-        stack = new Stack(new File(getFilesDir(), "stack.json"),
-                new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK"));
+        stack = new Stack(new File(getFilesDir(), "stack.json"));
         try {
             stack.load();
         } catch (IOException e) {
@@ -178,11 +172,10 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         Logger.i("stack: " + stack.describe() + "; heap max " + Runtime.getRuntime().maxMemory() / (1024 * 1024)
                 + " MB");
         if (stack.jobCount() == 0)
-            Stacker.cleanUp(stack, new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK"));
+            Stacker.cleanUp();
         filmLayers = ghostPrefs.getInt(PREF_FILM_LAYERS, 2);
         stacker = new Stacker(stack, this);
-        perLayer = ghostPrefs.getBoolean(PREF_PER_LAYER, false);
-        stacker.setPerLayer(perLayer);  // also starts both threads on the loaded stack
+        stacker.sync();  // starts both threads on the loaded stack
 
         // Covers live view from the shutter press until live view is back, so the review image is never seen.
         blackout = new View(this);
@@ -421,7 +414,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
     }
 
     private void renderSettings() {
-        settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off", perLayer ? "Per layer" : "At save",
+        settings.set(SETTING_LABELS, new String[] { ghostOn ? "On" : "Off",
                 filmLayers == 0 ? "Off" : filmLayers + "  (" + Blend.filmHint(filmLayers - 1) + ")", "Open" },
                 SETTING_HINTS, settingsRow, SHOOTING_KEYS);
     }
@@ -440,11 +433,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             case ScalarInput.ISV_KEY_RIGHT:
                 if (settingsRow == ROW_GHOST) {
                     setGhostOn(!ghostOn);
-                } else if (settingsRow == ROW_FULL_RES) {
-                    perLayer = !perLayer;
-                    ghostPrefs.edit().putBoolean(PREF_PER_LAYER, perLayer).commit();
-                    Logger.i("full-res: " + (perLayer ? "per layer" : "at save"));
-                    stacker.setPerLayer(perLayer);
                 } else if (settingsRow == ROW_FILM) {
                     int i = 0;
                     while (i < FILM_LAYERS.length && FILM_LAYERS[i] != filmLayers)
@@ -541,7 +529,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         }
         stackSize = null;
         justUndone = false;
-        stacker.sync();  // the ghost empties, the composite thread deletes the working files
+        stacker.sync();  // the ghost empties
         updateInfo();
     }
 
@@ -572,8 +560,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         int n = stack.size();
         try {
             Stack.SaveJob job = stack.finish();
-            Logger.i("save " + job.id + " queued: " + n + " layers, " + (job.slot >= 0 ? "per-layer composite"
-                    + " ready" : "rendered from the files") + "; " + stack.describe());
+            Logger.i("save " + job.id + " queued: " + n + " layers; " + stack.describe());
             showMessage("Saving " + n + " layers in the background. New stack.");
         } catch (IOException e) {
             Logger.e("saving the stack failed", e);
@@ -1103,8 +1090,6 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
         int layers = stack == null ? 0 : stack.size() + awaitingFile.size();
         StringBuilder s = new StringBuilder();
         s.append(layers == 1 ? "1 layer" : layers + " layers");
-        if (perLayer && stack != null && stack.pending() > 0)
-            s.append(" (" + stack.pending() + " to blend)");
         s.append("  ·  ").append(Blend.NAMES[blendMode]);
         if (blendMode == Blend.FILM && filmLayers > 0)
             s.append(" ").append(Blend.filmHint(filmLayers - 1))

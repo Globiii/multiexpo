@@ -33,9 +33,13 @@ public class GhostView extends FilmView {
     private final HandlerThread thread = new HandlerThread("MultiExpoGhost");
     private final Handler worker;
     private Bitmap bitmap;
-    /** bitmap prepared for the frame buffer, and the key (size, alpha, image) it was prepared for */
+    /**
+     * bitmap prepared for the frame buffer, the key (size, image) it was prepared for and the alpha level it has now.
+     * The alpha is not part of the key: another opacity only rewrites the alpha bytes (setPreparedAlpha).
+     */
     private Bitmap prepared;
     private String preparedKey, pendingKey;
+    private int preparedAlpha;
     private int generation;
     private int opacity = 50;
     private String loggedPlacement;
@@ -109,7 +113,9 @@ public class GhostView extends FilmView {
         float s = Theme.H_SCALE;
         deviceRect(s);
         int alpha = GhostDither.alphaLevel(opacity);
-        String key = dev[2] + "x" + dev[3] + " a" + alpha + " g" + generation;
+        String key = dev[2] + "x" + dev[3] + " g" + generation;
+        if (prepared != null && key.equals(preparedKey) && preparedAlpha != alpha)
+            setPreparedAlpha(alpha);
         if (prepared != null && key.equals(preparedKey)) {
             c.save();
             c.scale(1 / s, 1f);  // undo FilmView's squeeze: draw device pixel for pixel
@@ -157,6 +163,7 @@ public class GhostView extends FilmView {
                             dropPrepared();
                             prepared = out;
                             preparedKey = key;
+                            preparedAlpha = alpha;
                             pendingKey = null;
                             invalidate();
                         }
@@ -166,6 +173,24 @@ public class GhostView extends FilmView {
                 }
             }
         });
+    }
+
+    /** Another opacity for the prepared ghost, in place; if memory is short it is prepared again instead. */
+    private void setPreparedAlpha(int alpha) {
+        long t0 = SystemClock.elapsedRealtime();
+        try {
+            int[] px = new int[prepared.getWidth() * prepared.getHeight()];
+            IntBuffer buf = IntBuffer.wrap(px);
+            prepared.copyPixelsToBuffer(buf);  // raw, as copyPixelsFromBuffer wrote them
+            GhostDither.setAlpha(px, px.length, alpha);
+            buf.rewind();
+            prepared.copyPixelsFromBuffer(buf);
+            preparedAlpha = alpha;
+            Logger.d("ghost alpha " + alpha + "/15 in " + (SystemClock.elapsedRealtime() - t0) + " ms");
+        } catch (OutOfMemoryError e) {
+            Logger.e("out of memory changing the ghost's opacity", e);
+            dropPrepared();
+        }
     }
 
     /**

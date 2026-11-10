@@ -124,14 +124,18 @@ public final class Blend {
                 }
                 break;
             case AVERAGE: {
-                // (C * (n-1) + S) / n, the division as a multiplication by 2^32/n (no hardware divide assumed)
-                long inv = ((1L << 32) + n - 1) / n;
-                int keep = n - 1;
+                // C + (S - C) / n, the division as a multiplication by 65536/n rounded up: all in 32 bits (the camera's
+                // CPU is 32-bit; three 64-bit multiplications per pixel were the slow part). S - C is -65535..4096, so
+                // even at n = 2 (x 32768) the product fits.
+                // shortcut: the weight is off by up to n/65536 (0.1 % at 64 layers), go back to 2^32/n in a long
+                // if stacks ever get into the hundreds
+                int inv = (65536 + n - 1) / n;
                 for (int i = 0, j = 0; i < count; i++, j += 3) {
                     int p = argb[i];
-                    comp[j] = (char) ((((long) comp[j] * keep + lin[(p >> 16) & 0xFF]) * inv) >>> 32);
-                    comp[j + 1] = (char) ((((long) comp[j + 1] * keep + lin[(p >> 8) & 0xFF]) * inv) >>> 32);
-                    comp[j + 2] = (char) ((((long) comp[j + 2] * keep + lin[p & 0xFF]) * inv) >>> 32);
+                    int cr = comp[j], cg = comp[j + 1], cb = comp[j + 2];
+                    comp[j] = (char) (cr + (((lin[(p >> 16) & 0xFF] - cr) * inv) >> 16));
+                    comp[j + 1] = (char) (cg + (((lin[(p >> 8) & 0xFF] - cg) * inv) >> 16));
+                    comp[j + 2] = (char) (cb + (((lin[p & 0xFF] - cb) * inv) >> 16));
                 }
                 break;
             }

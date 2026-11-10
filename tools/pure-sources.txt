@@ -8,5 +8,4 @@ src/com/multiexpo/Blend.java
 src/com/multiexpo/MaskConfig.java
 src/com/multiexpo/JpegWriter.java
 src/com/multiexpo/Exif.java
-src/com/multiexpo/ThumbMaker.java
 src/com/multiexpo/StackGrid.java

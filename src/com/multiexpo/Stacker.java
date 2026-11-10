@@ -13,38 +13,33 @@ import android.os.Process;
 import android.os.StatFs;
 import android.os.SystemClock;
 
-import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
 
 /**
  * Builds the stack's images on two worker threads, so live view and the keys never wait:
  *
  *  - ghost thread: blends each layer's embedded preview at 1/2 (808x540) into an in-memory linear composite and
  *    publishes it as the ghost;
- *  - full-resolution thread (background priority, so the ghost stays quick): first the waiting saves, each written as
- *    a 24 MP JPEG strip by strip (JpegWriter, EXIF of the first layer); then, with the "per layer" setting, it keeps a
- *    full-resolution working composite on the card up to date after every shot, so a save only has to encode it.
- *    With "at save" (the default) a save renders the composite from the layers' files instead: no 144 MB working
- *    files, and the card measured ~6.5-9 MB/s (0.4.x logs), so each per-layer step costs about a minute.
+ *  - full-resolution thread (background priority, so the ghost stays quick): the waiting saves, each rendered from
+ *    its layers' files and written as a 24 MP JPEG strip by strip (JpegWriter, EXIF of the first layer). No working
+ *    files on the card: a full-size composite kept up to date after every shot ("per layer", up to 0.7.8) cost 144 MB
+ *    and about a minute of card I/O per shot, and only paid off from about 8 layers.
  *
- * Both work from the Stack alone (sync()): whatever changed (new layers, Undo, resume after power-off), each compares
- * the layer ids it holds with the stack's and does what is needed. Full-resolution images are never decoded whole:
- * BitmapRegionDecoder gives STRIP rows at a time. Callbacks arrive on the main thread.
+ * Both work from the Stack alone (sync()): whatever changed (new layers, Undo, resume after power-off), the ghost
+ * compares the layer ids it holds with the stack's and does what is needed. Full-resolution images are never decoded
+ * whole: BitmapRegionDecoder gives STRIP rows at a time. Callbacks arrive on the main thread.
  */
 public final class Stacker {
     public interface Listener {
         /** A new ghost (the composite at screen size), or null for an empty stack. */
         void onGhost(Bitmap ghost, int layers);
 
-        /** The working composite or a save moved on; percent is the running save's, -1 if none. */
+        /** A save moved on; percent is the running save's, -1 if none. */
         void onProgress(int percent);
 
         /** A save is written. */
@@ -56,8 +51,8 @@ public final class Stacker {
     /** Rows per strip at full resolution: 6000 x 32 is 2.3 MB of strip buffers in the 24 MB heap. */
     private static final int STRIP = 32;
     private static final int JPEG_QUALITY = 92;
-    /** The viewer's preview of a save is 1/8 of it: 750x500 at 24 MP. */
-    private static final int THUMB_FACTOR = 8;
+    /** A save is not started with less than this free on the card (a 24 MP save is 10-15 MB, plus its extras). */
+    private static final long MIN_SAVE_BYTES = 40L * 1024 * 1024;
 
     private final Stack stack;
     private final Listener listener;
@@ -71,9 +66,11 @@ public final class Stacker {
      * power-off. 0.6.0: a save went on in the background, failed when the card went away, and was given up.
      */
     private volatile boolean paused;
-    private volatile boolean perLayer;
-    /** Per layer was given up for this run (card too full). */
-    private boolean perLayerOff;
+    /**
+     * A save failed: no second try until the app is in front again (setPaused(false)). Without this the next shot's
+     * sync() retried at once, so one passing problem could use up both tries within seconds.
+     */
+    private volatile boolean saveHeld;
 
     // ghost thread only
     private char[] ghostComp, ghostPrev;
@@ -89,17 +86,13 @@ public final class Stacker {
         fullWorker = new Handler(fullThread.getLooper());
     }
 
-    /** The "Full-res" setting: true blends every layer at full resolution right away, false renders at save. */
-    public void setPerLayer(boolean on) {
-        perLayer = on;
-        sync();
-    }
-
     /** onPause: stop after the current strip (the save starts again later); onResume: carry on. */
     public void setPaused(boolean p) {
         paused = p;
-        if (!p)
+        if (!p) {
+            saveHeld = false;
             sync();
+        }
     }
 
     private boolean stopped() {
@@ -230,16 +223,10 @@ public final class Stacker {
     private final Runnable fullSync = new Runnable() {
         public void run() {
             try {
-                while (!stopped()) {
-                    Stack.SaveJob job = stack.firstJob();
-                    if (job != null) {
-                        if (!runSave(job))
-                            break;  // failed once: tried again at the next start
-                        continue;
-                    }
-                    if (!perLayer || perLayerOff || !perLayerStep())
-                        break;
-                }
+                Stack.SaveJob job;
+                while (!stopped() && !saveHeld && (job = stack.firstJob()) != null)
+                    if (!runSave(job))
+                        break;  // card away or full, app left, or failed once (saveHeld)
             } catch (OutOfMemoryError e) {
                 Logger.e("full-res: out of memory (native heap " + Debug.getNativeHeapAllocatedSize() / 1024 / 1024
                         + " MB)", e);
@@ -251,136 +238,28 @@ public final class Stacker {
         }
     };
 
-    /** One step of the per-layer composite. @return true if there may be more to do */
-    private boolean perLayerStep() throws IOException {
-        Stack.Layer[] layers = stack.snapshot();
-        int[] cur = stack.curIds(), prev = stack.prevIds();
-        if (Stack.isPrefix(cur, layers)) {
-            if (cur.length == layers.length)
-                return false;
-            return blendLayer(layers, cur.length + 1);
-        } else if (prev != null && Stack.isPrefix(prev, layers)) {
-            stack.commitUndo();
-            Logger.i("per layer: undo to " + prev.length + " layers (" + stack.describe() + ")");
-            progress(-1);
-        } else {
-            Logger.i("per layer: composite does not match the layers; starting again from the first");
-            stack.resetComposite();
-        }
-        return true;
-    }
-
     /**
-     * Per layer: blends layer n (1-based) at full resolution into a new working composite, strip by strip (the current
-     * composite's strip from its file, the layer's strip from a region decoder on its JPEG). Then commits it, unless
-     * the layers changed meanwhile (dropped; the next step starts from the stack again).
-     */
-    private boolean blendLayer(Stack.Layer[] layers, int n) throws IOException {
-        Stack.Layer layer = layers[n - 1];
-        File jpeg = CardImages.jpegFor(layer.file);
-        if (jpeg == null) {
-            error("Layer " + n + ": its picture is not on the card.");
-            return false;
-        }
-        long t0 = SystemClock.elapsedRealtime();
-        BitmapRegionDecoder dec = BitmapRegionDecoder.newInstance(jpeg.getPath(), false);
-        long tOpen = SystemClock.elapsedRealtime() - t0;
-        try {
-            int w = dec.getWidth(), h = dec.getHeight();
-            if (n > 1 && (w != stack.width() || h != stack.height())) {
-                Logger.w("per layer: layer " + n + " is " + w + "x" + h + ", the composite " + stack.width() + "x"
-                        + stack.height() + "; starting again");
-                stack.resetComposite();
-                return true;
-            }
-            long need = (long) w * h * 6;
-            long free = freeCardBytes();
-            if (free >= 0 && free < need + 50L * 1024 * 1024) {
-                perLayerOff = true;
-                error("Card too full for \"per layer\" (" + free / (1024 * 1024) + " MB free). The stack is saved "
-                        + "\"at save\" instead.");
-                return false;
-            }
-            int curSlot = stack.curSlot();
-            int slot = stack.freeSlot();
-            File outFile = stack.slotFile(slot);
-            outFile.getParentFile().mkdirs();
-            InputStream in = n > 1 ? new BufferedInputStream(new FileInputStream(stack.slotFile(curSlot)), 1 << 16)
-                    : null;
-            FileOutputStream fos = new FileOutputStream(outFile);
-            OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-            long tDecode = 0, tBlend = 0, tRead = 0, tWrite = 0;
-            try {
-                char[] comp = new char[w * STRIP * 3];
-                byte[] bytes = new byte[comp.length * 2];
-                int[] px = new int[w * STRIP];
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                Rect r = new Rect();
-                for (int y = 0; y < h; y += STRIP) {
-                    if (stopped() || !Stack.isPrefix(Stack.ids(layers, n), stack.snapshot()))
-                        return !stopped();  // not committed: redone (or no longer wanted)
-                    int rows = Math.min(STRIP, h - y);
-                    long a = SystemClock.elapsedRealtime();
-                    r.set(0, y, w, y + rows);
-                    Bitmap strip = dec.decodeRegion(r, o);
-                    strip.getPixels(px, 0, w, 0, 0, w, rows);
-                    strip.recycle();
-                    long b = SystemClock.elapsedRealtime();
-                    if (in != null)
-                        readStrip(in, bytes, comp, w * rows * 3);
-                    long c = SystemClock.elapsedRealtime();
-                    Blend.apply(layer.mode, n, px, w * rows, comp);
-                    long d = SystemClock.elapsedRealtime();
-                    writeStrip(out, bytes, comp, w * rows * 3);
-                    long e = SystemClock.elapsedRealtime();
-                    tDecode += b - a;
-                    tRead += c - b;
-                    tBlend += d - c;
-                    tWrite += e - d;
-                }
-                long f = SystemClock.elapsedRealtime();
-                out.flush();
-                fos.getFD().sync();
-                tWrite += SystemClock.elapsedRealtime() - f;
-            } finally {
-                out.close();
-                if (in != null)
-                    in.close();
-            }
-            if (n == 1)
-                stack.setSize(w, h);
-            boolean ok = stack.commit(slot, Stack.ids(layers, n));
-            long mb = (long) w * h * 6 / (1024 * 1024);
-            Logger.i("per layer: layer " + n + " " + Blend.NAMES[layer.mode] + " " + w + "x" + h + " -> slot " + slot
-                    + (ok ? "" : " (dropped: the layers changed)") + " in " + (SystemClock.elapsedRealtime() - t0)
-                    + " ms (open " + tOpen + ", decode " + tDecode + ", blend " + tBlend + ", card read " + tRead
-                    + (n > 1 ? " = " + rate(mb, tRead) : "") + ", card write " + tWrite + " = " + rate(mb, tWrite) + ")");
-            progress(-1);
-            return true;
-        } finally {
-            dec.recycle();
-        }
-    }
-
-    /**
-     * Writes a finished stack as a full-resolution JPEG to MULTIEXP/<mode>/: from its per-layer composite if it has
-     * one, otherwise rendered strip by strip from the layers' JPEGs (every layer's strip is decoded and blended in turn,
-     * which gives exactly what blending layer after layer would, since every mode works pixel by pixel).
+     * Writes a finished stack as a full-resolution JPEG to MULTIEXP/<mode>/, rendered strip by strip from the layers'
+     * JPEGs (every layer's strip is decoded and blended in turn, which gives exactly what blending layer after layer
+     * would, since every mode works pixel by pixel).
+     * @return true to go on with the next save, false to stop for now (the job stays first in line)
      */
     private boolean runSave(Stack.SaveJob job) throws IOException {
         long t0 = SystemClock.elapsedRealtime();
         Stack.Layer[] layers = job.layers;
         int n = layers.length;
-        Logger.i("save " + job.id + ": " + n + " layers " + (job.slot >= 0 ? "from the per-layer composite (slot "
-                + job.slot + ")" : "rendered from the files") + ", heap " + heapMb() + ", native "
+        if (cardFull()) {
+            error("Card nearly full (" + freeCardBytes() / (1024 * 1024) + " MB free). The stack is saved once there "
+                    + "is room.");
+            return false;  // not the stack's fault: never counted towards giving it up
+        }
+        Logger.i("save " + job.id + ": " + n + " layers, heap " + heapMb() + ", native "
                 + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
         deleteTmpFiles();  // one save at a time: any .TMP is left from one that was interrupted
-        BitmapRegionDecoder[] decs = new BitmapRegionDecoder[job.slot >= 0 ? 0 : n];
-        InputStream in = null;
+        BitmapRegionDecoder[] decs = new BitmapRegionDecoder[n];
         File tmp = null;
         try {
-            int w = job.width, h = job.height;
+            int w = 0, h = 0;
             long tOpen = 0;
             for (int i = 0; i < decs.length; i++) {
                 File jpeg = CardImages.jpegFor(layers[i].file);
@@ -397,11 +276,8 @@ public final class Stacker {
                             + ", layer 1 " + w + "x" + h);
                 }
             }
-            if (decs.length > 0)
-                Logger.d("save " + job.id + ": " + n + " decoders open in " + tOpen + " ms, native heap "
-                        + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
-            if (job.slot >= 0)
-                in = new BufferedInputStream(new FileInputStream(stack.slotFile(job.slot)), 1 << 16);
+            Logger.d("save " + job.id + ": " + n + " decoders open in " + tOpen + " ms, native heap "
+                    + Debug.getNativeHeapAllocatedSize() / (1024 * 1024) + " MB");
 
             byte[] exif = null;
             File first = CardImages.jpegFor(layers[0].file);
@@ -421,15 +297,13 @@ public final class Stacker {
             // Card names must be 8.3 (LEARNINGS.md): "MEX00001.JPG.TMP" failed with ENOENT (0.4.1)
             tmp = new File(dir, file.getName().replace(".JPG", ".TMP"));
             FileOutputStream fos = new FileOutputStream(tmp);
-            long tDecode = 0, tBlend = 0, tRead = 0, tEncode = 0;
-            ThumbMaker thumb;
+            long tDecode = 0, tBlend = 0, tOutput = 0, tEncode = 0;
+            JpegWriter jpeg;
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                JpegWriter jpeg = new JpegWriter(out, w, h, JPEG_QUALITY, exif);
-                thumb = new ThumbMaker(w, h, THUMB_FACTOR);
+                jpeg = new JpegWriter(out, w, h, JPEG_QUALITY, exif);
                 byte[] out8 = Blend.output(Stack.shoulder(layers, n));
                 char[] comp = new char[w * STRIP * 3];
-                byte[] bytes = in != null ? new byte[comp.length * 2] : null;
                 int[] px = new int[w * STRIP];
                 BitmapFactory.Options o = new BitmapFactory.Options();
                 o.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -439,34 +313,29 @@ public final class Stacker {
                     if (stopped())
                         throw new IOException("app left while saving");  // the job stays queued
                     int rows = Math.min(STRIP, h - y);
-                    if (in != null) {
+                    r.set(0, y, w, y + rows);
+                    for (int i = 0; i < n; i++) {
                         long a = SystemClock.elapsedRealtime();
-                        readStrip(in, bytes, comp, w * rows * 3);
-                        tRead += SystemClock.elapsedRealtime() - a;
-                    } else {
-                        r.set(0, y, w, y + rows);
-                        for (int i = 0; i < n; i++) {
-                            long a = SystemClock.elapsedRealtime();
-                            Bitmap strip = decs[i].decodeRegion(r, o);
-                            strip.getPixels(px, 0, w, 0, 0, w, rows);
-                            strip.recycle();
-                            long b = SystemClock.elapsedRealtime();
-                            Blend.apply(layers[i].mode, i + 1, px, w * rows, comp);
-                            tDecode += b - a;
-                            tBlend += SystemClock.elapsedRealtime() - b;
-                        }
+                        Bitmap strip = decs[i].decodeRegion(r, o);
+                        strip.getPixels(px, 0, w, 0, 0, w, rows);
+                        strip.recycle();
+                        long b = SystemClock.elapsedRealtime();
+                        Blend.apply(layers[i].mode, i + 1, px, w * rows, comp);
+                        tDecode += b - a;
+                        tBlend += SystemClock.elapsedRealtime() - b;
                     }
                     long a = SystemClock.elapsedRealtime();
                     Blend.toArgb(comp, w * rows, out8, px);
+                    long b = SystemClock.elapsedRealtime();
                     jpeg.write(px, 0, rows);
-                    thumb.add(px, rows);
-                    tEncode += SystemClock.elapsedRealtime() - a;
+                    tOutput += b - a;
+                    tEncode += SystemClock.elapsedRealtime() - b;
                     int percent = (int) ((long) (y + rows) * 100 / h);
                     if (percent != lastPercent) {
                         if (percent / 25 != lastPercent / 25 && lastPercent >= 0)
                             Logger.d("save " + job.id + ": " + percent + "% after "
                                     + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend "
-                                    + tBlend + ", composite read " + tRead + ", encode " + tEncode + ")");
+                                    + tBlend + ", to sRGB " + tOutput + ", encode " + tEncode + ")");
                         lastPercent = percent;
                         progress(percent);
                     }
@@ -480,14 +349,15 @@ public final class Stacker {
             if (!tmp.renameTo(file))
                 throw new IOException("rename " + tmp + " failed");
             tmp = null;
-            writeExtras(file, layers, w, h, thumb);
+            writeExtras(file, layers, w, h, jpeg);
             StringBuilder modes = new StringBuilder();
             for (Stack.Layer l : layers)
                 modes.append(' ').append(Blend.NAMES[l.mode]);
             Logger.i("saved " + file + ": " + n + " layers," + modes + ", " + w + "x" + h + ", "
                     + file.length() / 1024 + " KB, EXIF " + (exif == null ? "none" : exif.length + " bytes") + " in "
                     + (SystemClock.elapsedRealtime() - t0) + " ms (decode " + tDecode + ", blend " + tBlend
-                    + ", composite read " + tRead + ", encode " + tEncode + ")");
+                    + ", to sRGB " + tOutput + ", encode " + tEncode + " of which colour " + jpeg.colourMs()
+                    + ")");
             stack.jobDone(job);
             final File saved = file;
             final int count = n;
@@ -506,6 +376,10 @@ public final class Stacker {
                 Logger.w("save " + job.id + ": the card went away (" + e.getMessage() + "); tried again later");
                 return false;  // not the stack's fault: never counted towards giving it up
             }
+            if (cardFull()) {
+                error("Card full while saving. The stack is saved once there is room.");
+                return false;  // nor is this
+            }
             return saveFailed(job, e);
         } catch (OutOfMemoryError e) {
             Logger.e("save " + job.id + ": out of memory, heap " + heapMb() + ", native "
@@ -515,8 +389,6 @@ public final class Stacker {
             for (BitmapRegionDecoder d : decs)
                 if (d != null)
                     d.recycle();
-            if (in != null)
-                in.close();
             if (tmp != null)
                 tmp.delete();
         }
@@ -524,7 +396,7 @@ public final class Stacker {
 
     /**
      * A save that fails twice is given up (the shots stay on the card), so one bad stack cannot block all others.
-     * @return true to go on with the next work, false to stop until the next start (the job stays first in line)
+     * @return true to go on with the next save, false to stop until the app is opened again (the job stays first)
      */
     private boolean saveFailed(Stack.SaveJob job, IOException e) throws IOException {
         Logger.e("save " + job.id + " failed", e);
@@ -534,7 +406,8 @@ public final class Stacker {
             error("Saving a stack failed twice (" + e.getMessage() + "). Its shots are still on the card.");
             return true;
         }
-        error("Saving failed (" + e.getMessage() + "). It is tried again at the next start.");
+        saveHeld = true;
+        error("Saving failed (" + e.getMessage() + "). It is tried again when the app is opened again.");
         return false;
     }
 
@@ -543,14 +416,14 @@ public final class Stacker {
      * record (PLAN.md: source files, blend mode per layer, date; ".JSN" because card names must be 8.3). Neither is
      * needed for the composite itself, so a failure here is only logged.
      */
-    private static void writeExtras(File file, Stack.Layer[] layers, int w, int h, ThumbMaker thumb) {
+    private static void writeExtras(File file, Stack.Layer[] layers, int w, int h, JpegWriter saved) {
         String base = file.getName().substring(0, file.getName().length() - 4);
         try {
             FileOutputStream fos = new FileOutputStream(new File(file.getParentFile(), base + ".THM"));
             try {
                 OutputStream out = new BufferedOutputStream(fos, 1 << 16);
-                JpegWriter jw = new JpegWriter(out, thumb.width(), thumb.height(), 85);
-                jw.write(thumb.pixels(), 0, thumb.height());
+                JpegWriter jw = new JpegWriter(out, saved.thumbWidth(), saved.thumbHeight(), 85);
+                jw.write(saved.thumb(), 0, saved.thumbHeight());
                 jw.finish();
                 out.flush();
             } finally {
@@ -587,13 +460,15 @@ public final class Stacker {
         }
     }
 
-    /** At start, with no save waiting: half-written saves and working files nothing refers to go. */
-    static void cleanUp(Stack stack, File workDir) {
+    /** At start, with no save waiting: half-written saves go, and the working files "per layer" left (up to 0.7.8). */
+    static void cleanUp() {
         deleteTmpFiles();
-        stack.deleteSlotFiles();
-        String[] left = workDir.list();
-        if (left != null && left.length == 0)
-            workDir.delete();
+        File work = new File(Environment.getExternalStorageDirectory(), "MULTIEXP/WORK");
+        File[] files = work.listFiles();
+        for (int i = 0; files != null && i < files.length; i++)
+            if (files[i].getName().endsWith(".RAW") && files[i].delete())
+                Logger.i("deleted " + files[i] + " (a per-layer working file)");
+        work.delete();  // only if it is empty now
     }
 
     static void deleteTmpFiles() {
@@ -631,21 +506,10 @@ public final class Stacker {
 
     // ---------------------------------------------------------------- shared
 
-    /** Working composite files: 16-bit big-endian, RGB interleaved, rows top to bottom. */
-    private static void readStrip(InputStream in, byte[] bytes, char[] comp, int count) throws IOException {
-        int len = count * 2, off = 0;
-        while (off < len) {
-            int r = in.read(bytes, off, len - off);
-            if (r < 0)
-                throw new IOException("working composite ends early");
-            off += r;
-        }
-        ByteBuffer.wrap(bytes, 0, len).asCharBuffer().get(comp, 0, count);  // big-endian, in one native copy
-    }
-
-    private static void writeStrip(OutputStream out, byte[] bytes, char[] comp, int count) throws IOException {
-        ByteBuffer.wrap(bytes, 0, count * 2).asCharBuffer().put(comp, 0, count);
-        out.write(bytes, 0, count * 2);
+    /** Too little room for a save; false if the free space is unknown. */
+    private static boolean cardFull() {
+        long free = freeCardBytes();
+        return free >= 0 && free < MIN_SAVE_BYTES;
     }
 
     static long freeCardBytes() {
@@ -656,10 +520,6 @@ public final class Stacker {
             Logger.w("free space unknown", t);
             return -1;
         }
-    }
-
-    private static String rate(long mb, long ms) {
-        return ms <= 0 ? "?" : (mb * 10000 / ms) / 10.0 + " MB/s";
     }
 
     private static String heapMb() {

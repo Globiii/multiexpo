@@ -49,6 +49,12 @@ public class GhostDitherTest {
                 check(Math.abs(m - grey) <= 4, "mean of grey " + grey + " at alpha " + a + " = " + m);
             }
 
+        // changing the opacity afterwards gives exactly what rendering at that opacity would
+        int[] other = new int[in.length];
+        GhostDither.render(in, 64, 64, 4, other);
+        GhostDither.setAlpha(out, out.length, 4);
+        check(java.util.Arrays.equals(out, other), "setAlpha equals a fresh render at that alpha");
+
         // byte order: red input lands in the lowest byte
         int[] red = { 0xFFFF0000 }, o = new int[1];
         GhostDither.render(red, 1, 1, 15, o);

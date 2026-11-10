@@ -1,5 +1,23 @@
 # MultiExpo changelog
 
+## 0.8.0 – faster and leaner (not yet camera-tested)
+- From a code review; nothing here has run on the camera yet. PC tests pass and the APK builds.
+- **"Per layer" full-res mode removed** (Settings: Full-res). It only paid off from about 8 layers and cost 144 MB
+  working files and a minute of card I/O per shot. Saves are always rendered from the shots. Working files left on
+  the card (`MULTIEXP/WORK/*.RAW`) are deleted at the next start; an old `stack.json` still loads.
+- **Ghost opacity (up/down) no longer re-dithers the ghost**: the colours are straight, so only the alpha bytes are
+  rewritten (`GhostDither.setAlpha`). Expect "ghost alpha n/15 in … ms" in the log instead of a 0.7 s preparation.
+- **Encoder**: colour conversion by tables, the padding out of the pixel loop, a table for the Huffman bit counts.
+  The `.THM` preview now comes from the block means the DCT computes anyway (`JpegWriter.thumb()`), so `ThumbMaker`
+  and its pass over all 24 MP are gone. The JPEG itself is unchanged (same PSNR in the tests).
+- **Save timings split** in the log: "to sRGB" (`Blend.toArgb`), "encode", and "of which colour" (the YCbCr
+  conversion). Check these on the next camera save before optimising further.
+- **Average** blends in 32-bit arithmetic (was three 64-bit multiplications per pixel).
+- **Card full no longer loses a stack**: a save is not started with less than 40 MB free, and running out of room
+  mid-save is not counted as a failure (like a card that is not mounted).
+- **A failed save is retried when the app is opened again**, as its message says. Before, the next shot retried at
+  once, so one passing problem could use up both tries within seconds.
+
 ## 0.7.8 – cleaner settings
 - User, on 0.7.7: the descriptions are cut off; the button list should be even and centred.
 - The chosen setting's description now has its own place under the list, wrapped onto up to two lines (it was one

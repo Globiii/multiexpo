@@ -62,4 +62,14 @@ public final class GhostDither {
                 java.util.Arrays.fill(next[ch], 0);
         }
     }
+
+    /**
+     * Another opacity for pixels render() made: only the alpha byte changes, because the colours are straight (not
+     * premultiplied). A few ms instead of scaling and dithering again (0.7 s on the camera).
+     */
+    public static void setAlpha(int[] px, int count, int alphaLevel) {
+        int alphaBits = alphaLevel * 17 << 24;
+        for (int i = 0; i < count; i++)
+            px[i] = (px[i] & 0x00FFFFFF) | alphaBits;
+    }
 }

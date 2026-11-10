@@ -35,6 +35,11 @@ public class JpegWriterTest {
         return 0xFF000000 | r << 16 | g << 8 | b;
     }
 
+    static int blockColour(int bx, int by) {
+        return 0xFF000000 | (bx * 83 + by * 41 + 7 & 0xFF) << 16 | (bx * 29 + by * 113 + 90 & 0xFF) << 8
+                | (bx * 157 + by * 59 + 200 & 0xFF);
+    }
+
     static double psnr(int w, int h, int stripRows, int quality) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         JpegWriter jw = new JpegWriter(bytes, w, h, quality);
@@ -90,6 +95,26 @@ public class JpegWriterTest {
         smooth = true;
         check(psnr(37, 29, 5, 92) > 40, "odd size in colour (smooth)");
         smooth = false;
+        // the 1/8 preview: one colour per 16x16 block comes back as that colour; partial blocks at the edges are left out
+        int tw = 52, th = 37;
+        JpegWriter t = new JpegWriter(new ByteArrayOutputStream(), tw, th, 92);
+        int[] rows = new int[tw * th];
+        for (int y = 0; y < th; y++)
+            for (int x = 0; x < tw; x++)
+                rows[y * tw + x] = blockColour(x / 16, y / 16);
+        t.write(rows, 0, 20);
+        t.write(rows, 20 * tw, th - 20);
+        t.finish();
+        check(t.thumbWidth() == 6 && t.thumbHeight() == 4, "preview size " + t.thumbWidth() + "x" + t.thumbHeight());
+        int worst = 0;
+        for (int y = 0; y < t.thumbHeight(); y++)
+            for (int x = 0; x < t.thumbWidth(); x++) {
+                int a = blockColour(x / 2, y / 2), b = t.thumb()[y * t.thumbWidth() + x];
+                check((b >>> 24) == 0xFF, "preview pixel opaque");
+                for (int s = 0; s < 24; s += 8)
+                    worst = Math.max(worst, Math.abs(((a >> s) & 0xFF) - ((b >> s) & 0xFF)));
+            }
+        check(worst <= 1, "preview pixels are their blocks' colours (worst difference " + worst + ")");
         try {
             JpegWriter jw = new JpegWriter(new ByteArrayOutputStream(), 16, 16, 90);
             jw.write(new int[16 * 8], 0, 8);

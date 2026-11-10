@@ -10,6 +10,7 @@ import java.io.OutputStream;
  * Plain baseline JPEG: YCbCr 4:2:0 (colour at half resolution, as the camera's own JPEGs; half the work of 4:4:4,
  * which made a 24 MP save take minutes, 0.5.0), the standard tables of the JPEG specification (Annex K) scaled for the
  * quality as libjpeg does, AAN floating-point forward DCT. Each pixel is converted to YCbCr once, as its row arrives.
+ * On the way it collects a 1/8 preview (thumb()) from the blocks' means, which the DCT gives for free.
  * No android.* imports: tested by tools/test.sh against the JDK's JPEG decoder.
  */
 public final class JpegWriter {
@@ -59,6 +60,27 @@ public final class JpegWriter {
     private static final double[] AAN = { 1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958,
             0.541196100, 0.275899379 };
 
+    /** RGB -> YCbCr as tables: three lookups and two additions per value instead of three multiplications. */
+    private static final float[] Y_R = new float[256], Y_G = new float[256], Y_B = new float[256];
+    private static final float[] CB_R = new float[256], CB_G = new float[256], HALF = new float[256];
+    private static final float[] CR_G = new float[256], CR_B = new float[256];
+    /** Bits needed for a coefficient's magnitude, for those below 4096 (all of them, in practice). */
+    private static final byte[] BITS = new byte[4096];
+    static {
+        for (int v = 0; v < 256; v++) {
+            Y_R[v] = 0.299f * v;
+            Y_G[v] = 0.587f * v;
+            Y_B[v] = 0.114f * v;
+            CB_R[v] = -0.168736f * v;
+            CB_G[v] = -0.331264f * v;
+            HALF[v] = 0.5f * v;
+            CR_G[v] = -0.418688f * v;
+            CR_B[v] = -0.081312f * v;
+        }
+        for (int v = 1; v < 4096; v++)
+            BITS[v] = (byte) (32 - Integer.numberOfLeadingZeros(v));
+    }
+
     private final OutputStream out;
     private final int width, height;
     private final int[] lumaQ = new int[64], chromaQ = new int[64];
@@ -80,6 +102,13 @@ public final class JpegWriter {
     private int outLen;
 
     private final byte[] app1;
+    /** The 1/8 preview: one pixel per whole 8x8 block. */
+    private final int thumbW, thumbH;
+    private final int[] thumb;
+    /** Mean of the block quantize() just transformed (level-shifted Y, or Cb/Cr around 0). */
+    private float blockMean;
+    private final float[] mcuY = new float[4];
+    private long colourNs;
 
     /** Writes the headers; then give all rows top to bottom with write(), then finish(). */
     public JpegWriter(OutputStream out, int width, int height, int quality) throws IOException {
@@ -94,6 +123,9 @@ public final class JpegWriter {
         this.width = width;
         this.height = height;
         this.app1 = app1;
+        thumbW = Math.max(1, width / 8);
+        thumbH = Math.max(1, height / 8);
+        thumb = new int[thumbW * thumbH];
         wPad = (width + 15) & ~15;
         yPlane = new float[wPad * 16];
         cbPlane = new float[wPad * 16];
@@ -118,14 +150,21 @@ public final class JpegWriter {
         for (int r = 0; r < rows; r++) {
             if (rowsDone + bandRows >= height)
                 throw new IllegalStateException("more rows than the image has");
+            long t0 = System.nanoTime();
             int src = offset + r * width, dst = bandRows * wPad;
-            for (int x = 0; x < wPad; x++, dst++) {
-                int p = argb[src + (x < width ? x : width - 1)];
-                float rr = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                yPlane[dst] = 0.299f * rr + 0.587f * g + 0.114f * b - 128;
-                cbPlane[dst] = -0.168736f * rr - 0.331264f * g + 0.5f * b;
-                crPlane[dst] = 0.5f * rr - 0.418688f * g - 0.081312f * b;
+            for (int end = src + width; src < end; src++, dst++) {
+                int p = argb[src];
+                int rr = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                yPlane[dst] = Y_R[rr] + Y_G[g] + Y_B[b] - 128;
+                cbPlane[dst] = CB_R[rr] + CB_G[g] + HALF[b];
+                crPlane[dst] = HALF[rr] + CR_G[g] + CR_B[b];
             }
+            for (int x = width; x < wPad; x++, dst++) {  // padding: the last pixel again
+                yPlane[dst] = yPlane[dst - 1];
+                cbPlane[dst] = cbPlane[dst - 1];
+                crPlane[dst] = crPlane[dst - 1];
+            }
+            colourNs += System.nanoTime() - t0;
             if (++bandRows == 16)
                 encodeBand();
         }
@@ -155,30 +194,67 @@ public final class JpegWriter {
         out.flush();
     }
 
+    /** The image at 1/8 (0xAARRGGBB, thumbWidth() x thumbHeight()); complete after finish(). */
+    public int[] thumb() {
+        return thumb;
+    }
+
+    public int thumbWidth() {
+        return thumbW;
+    }
+
+    public int thumbHeight() {
+        return thumbH;
+    }
+
+    /** Time spent converting pixels to YCbCr so far, for the log. */
+    public long colourMs() {
+        return colourNs / 1000000;
+    }
+
     // ---------------------------------------------------------------- encoding
 
     /** One row of 16x16 MCUs: four Y blocks, then one Cb and one Cr block averaged over 2x2 pixels. */
     private void encodeBand() throws IOException {
         for (int mx = 0; mx < wPad; mx += 16) {
-            for (int by = 0; by < 16; by += 8)
-                for (int bx = 0; bx < 16; bx += 8) {
+            for (int by = 0, k = 0; by < 16; by += 8)
+                for (int bx = 0; bx < 16; bx += 8, k++) {
                     for (int y = 0, i = 0; y < 8; y++) {
                         int row = (by + y) * wPad + mx + bx;
                         for (int x = 0; x < 8; x++, i++)
                             blk[i] = yPlane[row + x];
                     }
                     quantize(lumaDiv);
+                    mcuY[k] = blockMean;
                     prevY = encodeBlock(prevY, dcLumaCode, acLumaCode);
                 }
             subsample(cbPlane, mx);
             quantize(chromaDiv);
+            float cb = blockMean;
             prevCb = encodeBlock(prevCb, dcChromaCode, acChromaCode);
             subsample(crPlane, mx);
             quantize(chromaDiv);
             prevCr = encodeBlock(prevCr, dcChromaCode, acChromaCode);
+            thumbMcu(mx / 8, rowsDone / 8, cb, blockMean);
         }
         rowsDone += 16;
         bandRows = 0;
+    }
+
+    /** The four preview pixels of one MCU: each Y block's mean with the MCU's colour (blocks past the edge: none). */
+    private void thumbMcu(int tx, int ty, float cb, float cr) {
+        for (int k = 0; k < 4; k++) {
+            int x = tx + (k & 1), y = ty + (k >> 1);
+            if (x >= thumbW || y >= thumbH)
+                continue;
+            float l = mcuY[k] + 128.5f;
+            thumb[y * thumbW + x] = 0xFF000000 | clamp(l + 1.402f * cr) << 16
+                    | clamp(l - 0.344136f * cb - 0.714136f * cr) << 8 | clamp(l + 1.772f * cb);
+        }
+    }
+
+    private static int clamp(float v) {
+        return v < 0 ? 0 : v > 255 ? 255 : (int) v;
     }
 
     /** blk = the 8x8 chroma block of the MCU at column mx: each value the mean of 2x2 pixels. */
@@ -193,6 +269,7 @@ public final class JpegWriter {
     /** DCT of blk, then coef = blk / quantizer, rounded. */
     private void quantize(float[] div) {
         fdct(blk);
+        blockMean = blk[0] * (1 / 64f);  // the DC term is the sum of the 64 values
         for (int i = 0; i < 64; i++) {
             float q = blk[i] * div[i];
             coef[i] = (int) (q < 0 ? q - 0.5f : q + 0.5f);
@@ -264,6 +341,8 @@ public final class JpegWriter {
     private static int bits(int v) {
         if (v < 0)
             v = -v;
+        if (v < 4096)
+            return BITS[v];
         int n = 0;
         while (v != 0) {
             n++;
