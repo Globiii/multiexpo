@@ -170,7 +170,7 @@ public class MainActivity extends BaseActivity implements CameraController.Liste
             Logger.e("stack could not be loaded; starting a new one", e);
         }
         Logger.i("stack: " + stack.describe() + "; heap max " + Runtime.getRuntime().maxMemory() / (1024 * 1024)
-                + " MB");
+                + " MB, " + Runtime.getRuntime().availableProcessors() + " CPU core(s)");
         if (stack.jobCount() == 0)
             Stacker.cleanUp();
         filmLayers = ghostPrefs.getInt(PREF_FILM_LAYERS, 2);
