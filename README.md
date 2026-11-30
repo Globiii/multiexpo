@@ -60,13 +60,70 @@ Saved stacks go to `MULTIEXP/FILM`, `AVERAGE`, `LIGHTEN`, `DARKEN` or `MIXED` on
 
 ## Install
 
-1. Get [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) (its release has a GUI; there is also a command line).
-2. On the camera: **MENU → Setup → USB Connection → Mass Storage**. Connect it by USB.
-3. Install `MultiExpo.apk` (from the releases of this repository, or built yourself):
-   ```bash
-   python3 pmca-console.py install -f MultiExpo.apk
-   ```
-4. Start it from the camera's **Application List**. Remove it with MENU → Application → Application Management.
+You do this once; it takes about ten minutes. You need the camera with a charged battery and a memory card, its USB
+cable, and a computer with Windows, macOS or Linux.
+
+### 1. Get the installer
+
+Sony closed its PlayMemories app store, so apps go on the camera with
+[Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE), a free community tool by ma1co.
+
+- **Windows:** download `pmca-gui` (the `.exe`) from its [releases page](https://github.com/ma1co/Sony-PMCA-RE/releases).
+  It runs as it is, there is nothing to install.
+- **macOS:** the same releases page has a macOS build. Quit apps that grab USB devices first (Photos, Image Capture,
+  Dropbox, Google Drive), or they take the camera before the installer can.
+- **Linux** (or if the ready-made build gives trouble): you need Python 3 and libusb. In a terminal:
+  ```bash
+  git clone https://github.com/ma1co/Sony-PMCA-RE.git
+  cd Sony-PMCA-RE
+  pip install -r requirements.txt
+  ```
+
+### 2. Download MultiExpo
+
+Download [`MultiExpo.apk`](https://github.com/Globiii/multiexpo/releases/latest/download/MultiExpo.apk). That link
+always gets the newest version. Older versions are on the [releases page](https://github.com/Globiii/multiexpo/releases).
+
+### 3. Connect the camera
+
+1. On the camera: **MENU → Setup (toolbox icon) → USB Connection → Mass Storage**.
+2. Turn the camera on and connect it to the computer with the USB cable. The camera screen says *USB Mode*.
+
+### 4. Install
+
+- **With the GUI** (Windows, macOS): open `pmca-gui`, go to the **Install app** tab, choose **Select an apk**, pick
+  `MultiExpo.apk` and click **Install**.
+- **In a terminal**, from the Sony-PMCA-RE folder (on Linux put `sudo` in front if it finds no camera):
+  ```bash
+  python3 pmca-console.py install -f /full/path/to/MultiExpo.apk
+  ```
+  Give the full path to the APK; a relative one can fail.
+
+The camera switches its USB mode during the install. Leave it connected until the installer says it is done.
+
+### 5. Start it
+
+Unplug the camera and open **MENU → Application → Application List → MultiExpo**. The buttons are in the table
+[above](#buttons). MENU leaves the app; your stack is kept for next time.
+
+### Updating
+
+Install the new `MultiExpo.apk` the same way. It replaces the old version; your saved stacks on the card stay.
+
+### Removing
+
+**MENU → Application → Application Management → Manage and Remove → MultiExpo.** Saved stacks and your single shots
+stay on the card. A factory reset of the camera also removes all installed apps.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| The installer finds no camera | USB Connection must be *Mass Storage*, a card must be in the camera and the camera must show *USB Mode*. Try another cable or USB port. On macOS, quit Photos and similar apps. On Linux, try with `sudo`. |
+| Stuck at *Waiting for camera to switch...* | Unplug, turn the camera off and on, connect again and run the install again. |
+| `UnicodeDecodeError` after *Waiting for camera to switch...* | The installer cannot read a computer name with accents or other non-English letters. Rename the computer to plain letters and digits, restart and try again. |
+| The camera freezes in the app | Take the battery out and put it back. The stack and any unfinished save are kept. |
+| Anything else, or a bug | Open an [issue](https://github.com/Globiii/multiexpo/issues) and attach `MULTIEXP/LOG.TXT` (and `LOG1.TXT` if it is there) from the memory card. Connect the camera in Mass Storage mode or use a card reader. |
 
 ## Building
 
