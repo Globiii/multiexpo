@@ -129,10 +129,7 @@ stay on the card. A factory reset of the camera also removes all installed apps.
 
 No Gradle: `./build.sh` builds `dist/MultiExpo.apk` with the Android SDK build tools for API 10 and Sony API stubs
 from [OpenMemories-Framework](https://github.com/ma1co/OpenMemories-Framework). `./tools/test.sh` runs the PC tests.
-[LEARNINGS.md](LEARNINGS.md) has the toolchain set-up, how the app works, and what failed on the camera and why.
-
-- [CHANGELOG.md](CHANGELOG.md): what each version added, and what the camera tests found
-- [PLAN.md](PLAN.md), [LIGHTEN-DARKEN.md](LIGHTEN-DARKEN.md): the designs
+[CHANGELOG.md](CHANGELOG.md) lists what each version added and what the camera tests found.
 
 ## Credits
 

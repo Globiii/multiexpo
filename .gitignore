@@ -3,3 +3,7 @@ dist/
 *.keystore
 reference/
 libs/
+# private notes, kept local
+PLAN.md
+LEARNINGS.md
+LIGHTEN-DARKEN.md
